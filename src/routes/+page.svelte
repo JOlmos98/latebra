@@ -1,156 +1,867 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import { EditorView } from "@codemirror/view";
+  import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { mountEditor, replaceDocument, sampleNote } from "$lib/editor";
+  import { askUnsaved, inApp, openNote, saveNoteAs, writeNote } from "$lib/files";
+  import { renderPreview } from "$lib/preview";
+  import { measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
+  import {
+    type ColorKey,
+    type CustomTheme,
+    colorFields,
+    colorsOnScreen,
+    customStyle,
+    darkName,
+    isBuiltIn,
+    lightName,
+    loadThemes,
+    nextThemeName,
+    parseColor,
+    resolvedActive,
+    saveThemes,
+    systemThemeName,
+    themeKind,
+  } from "$lib/theme";
+  import "../app.css";
 
-  let name = $state("");
-  let greetMsg = $state("");
+  type ViewMode = "editor" | "preview" | "split";
 
-  async function greet(event: Event) {
+  /** Which pane is on screen. Split is how the window opens. */
+  let mode = $state<ViewMode>("split");
+
+  /** Editor width in Split, as a fraction of the workspace. Half at the start. Not saved. */
+  let editorShare = $state(0.5);
+
+  /** Both panes stay on screen. */
+  function clampShare(share: number): number {
+    if (share < 0.2) {
+      return 0.2;
+    }
+    if (share > 0.8) {
+      return 0.8;
+    }
+    return share;
+  }
+
+  /** Drag the bar. The editor takes the pointer's place in the workspace. */
+  function dragSplit(event: PointerEvent) {
+    const bar = event.currentTarget;
+    if (!(bar instanceof HTMLElement)) {
+      return;
+    }
+    const workspace = bar.parentElement;
+    if (!workspace) {
+      return;
+    }
+    bar.setPointerCapture(event.pointerId);
+    const move = (ev: PointerEvent) => {
+      const rect = workspace.getBoundingClientRect();
+      if (rect.width <= 0) {
+        return;
+      }
+      editorShare = clampShare((ev.clientX - rect.left) / rect.width);
+    };
+    const stop = () => {
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", stop);
+      bar.removeEventListener("pointercancel", stop);
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", stop);
+    bar.addEventListener("pointercancel", stop);
+  }
+
+  /** Arrow keys nudge the editor by one step. */
+  function keySplit(event: KeyboardEvent) {
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      editorShare = clampShare(editorShare - 0.05);
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      editorShare = clampShare(editorShare + 0.05);
+    }
+  }
+
+  /** Active theme name. Light and Dark are built in. Anything else is custom. */
+  let activeTheme = $state(systemThemeName());
+
+  /** Custom themes from themes.json. Empty until the file is read. */
+  let customThemes = $state<CustomTheme[]>([]);
+
+  /** True after a local change, so a late load does not overwrite it. */
+  let themeTouched = false;
+
+  /** The open custom theme, when the active name is one of them. */
+  let currentCustom = $derived(
+    customThemes.find((theme) => theme.name === activeTheme) ?? null,
+  );
+
+  /** Names in the panel: built-ins first, then customs. */
+  let themeNames = $derived([
+    lightName,
+    darkName,
+    ...customThemes.map((theme) => theme.name),
+  ]);
+
+  /** Theme panel. The button opens and closes it. */
+  let themeOpen = $state(false);
+
+  /** Text in a color field before it is accepted. Absent means show the saved hex. */
+  let colorDrafts = $state<Partial<Record<ColorKey, string>>>({});
+
+  /** Font field text before blur. Null means show the saved name. */
+  let fontDraft = $state<string | null>(null);
+
+  /** Name field text before blur. Null means show the saved name. */
+  let nameDraft = $state<string | null>(null);
+
+  /** Show the editor, the preview, or both. */
+  function chooseMode(next: ViewMode) {
+    mode = next;
+  }
+
+  /** Write themes.json. Startup does not call this. */
+  function persistThemes() {
+    themeTouched = true;
+    saveThemes({ active: activeTheme, themes: customThemes }).catch(() => {});
+  }
+
+  /** Replace one custom theme. */
+  function updateTheme(name: string, patch: Partial<CustomTheme>) {
+    customThemes = customThemes.map((theme) => {
+      if (theme.name !== name) {
+        return theme;
+      }
+      return { ...theme, ...patch };
+    });
+  }
+
+  /** Switch to a built-in or a custom theme and remember it. */
+  function chooseTheme(name: string) {
+    activeTheme = name;
+    colorDrafts = {};
+    fontDraft = null;
+    nameDraft = null;
+    persistThemes();
+  }
+
+  /** Copy the colors on screen into a new custom theme. */
+  function createTheme() {
+    const app = document.querySelector(".app");
+    if (!app) {
+      return;
+    }
+    const theme: CustomTheme = {
+      name: nextThemeName(customThemes),
+      ...colorsOnScreen(app),
+    };
+    customThemes = [...customThemes, theme];
+    activeTheme = theme.name;
+    colorDrafts = {};
+    fontDraft = null;
+    nameDraft = null;
+    persistThemes();
+  }
+
+  /** Drop a custom theme. The one on screen falls back to the system theme. */
+  function deleteTheme(name: string) {
+    customThemes = customThemes.filter((theme) => theme.name !== name);
+    if (activeTheme === name) {
+      activeTheme = systemThemeName();
+    }
+    persistThemes();
+  }
+
+  /** Keep a typed name when it is free and not Light or Dark. */
+  function leaveName(from: string) {
+    const next = (nameDraft ?? from).trim();
+    nameDraft = null;
+    if (!next || next === from || isBuiltIn(next)) {
+      return;
+    }
+    const taken = customThemes.some((theme) => theme.name === next);
+    if (taken) {
+      return;
+    }
+    updateTheme(from, { name: next });
+    if (activeTheme === from) {
+      activeTheme = next;
+    }
+    persistThemes();
+  }
+
+  /** Text shown in a color field. A draft wins while the field is being edited. */
+  function colorText(theme: CustomTheme, key: ColorKey): string {
+    const draft = colorDrafts[key];
+    if (draft !== undefined) {
+      return draft;
+    }
+    return theme[key];
+  }
+
+  /** Apply a color while it is being typed. An invalid value leaves the theme alone. */
+  function typeColor(name: string, key: ColorKey, value: string) {
+    colorDrafts = { ...colorDrafts, [key]: value };
+    const parsed = parseColor(value);
+    if (!parsed) {
+      return;
+    }
+    updateTheme(name, { [key]: parsed });
+  }
+
+  /** Save a color when the field is left, if the text is a real color. */
+  function leaveColor(name: string, key: ColorKey) {
+    const draft = colorDrafts[key];
+    const parsed = draft === undefined ? null : parseColor(draft);
+    colorDrafts = { ...colorDrafts, [key]: undefined };
+    if (!parsed) {
+      return;
+    }
+    updateTheme(name, { [key]: parsed });
+    persistThemes();
+  }
+
+  /** The picker always yields a color. Store it and forget any half-typed text. */
+  function pickColor(name: string, key: ColorKey, value: string) {
+    const parsed = parseColor(value);
+    if (!parsed) {
+      return;
+    }
+    colorDrafts = { ...colorDrafts, [key]: undefined };
+    updateTheme(name, { [key]: parsed });
+    persistThemes();
+  }
+
+  /** Show the font as it is typed. It is saved when the field is left. */
+  function typeFont(name: string, value: string) {
+    fontDraft = value;
+    updateTheme(name, { font: value });
+  }
+
+  /** Save the font name. Blank falls back to Segoe UI in the stylesheet. */
+  function leaveFont(name: string) {
+    const value = (fontDraft ?? "").trim();
+    fontDraft = null;
+    updateTheme(name, { font: value });
+    persistThemes();
+  }
+
+  /** Editor scroll moves the preview. Starts on. Not saved. */
+  let syncScroll = $state(true);
+
+  /** Turn synced scrolling on or off for this visit. */
+  function toggleSyncScroll() {
+    syncScroll = !syncScroll;
+  }
+
+  /** The open note. The sample starts clean, with no path, until it is edited. */
+  let note = $state({
+    text: sampleNote,
+    path: null as string | null,
+    dirty: false,
+  });
+
+  /** Text last written, or the sample when nothing has been saved yet. */
+  let savedText = sampleNote;
+
+  /** Set once a close has been accepted, so the next request does not ask again. */
+  let closing = false;
+
+  /** File name for the save question, or Untitled when the note has no path. */
+  function noteName(path: string | null): string {
+    if (!path) {
+      return "Untitled";
+    }
+    const parts = path.split(/[/\\]/);
+    const name = parts[parts.length - 1];
+    if (name) {
+      return name;
+    }
+    return "Untitled";
+  }
+
+  /** Name offered by Save As. A new note starts as untitled.md. */
+  function suggestedFileName(path: string | null): string {
+    if (!path) {
+      return "untitled.md";
+    }
+    return noteName(path);
+  }
+
+  /** Window title. A star marks text that is not what was last kept. */
+  function windowTitle(name: string, dirty: boolean): string {
+    if (dirty) {
+      return `*${name} — Latebra`;
+    }
+    return `${name} — Latebra`;
+  }
+
+  /** Record an edit. Dirty means the text is not what was last kept. */
+  function onEditorChange(next: string) {
+    note.text = next;
+    note.dirty = next !== savedText;
+  }
+
+  /** Show a note and start its undo history from that text. */
+  function showNote(text: string, path: string | null) {
+    savedText = text;
+    note.text = text;
+    note.path = path;
+    note.dirty = false;
+    const view = editorView;
+    if (!view) {
+      return;
+    }
+    replaceDocument(view, text, onEditorChange);
+    view.focus();
+  }
+
+  /** Write to the current path, or ask for one when the note has none. */
+  async function saveCurrent(): Promise<boolean> {
+    if (!inApp()) {
+      return false;
+    }
+    if (!note.path) {
+      return saveAsCurrent();
+    }
+    const text = note.text;
+    try {
+      await writeNote(note.path, text);
+    } catch {
+      return false;
+    }
+    savedText = text;
+    note.dirty = note.text !== savedText;
+    return true;
+  }
+
+  /** Ask for a path and write. Cancel leaves the note as it is. */
+  async function saveAsCurrent(): Promise<boolean> {
+    if (!inApp()) {
+      return false;
+    }
+    const text = note.text;
+    let path: string | null;
+    try {
+      path = await saveNoteAs(text, suggestedFileName(note.path));
+    } catch {
+      return false;
+    }
+    if (!path) {
+      return false;
+    }
+    note.path = path;
+    savedText = text;
+    note.dirty = note.text !== savedText;
+    return true;
+  }
+
+  /** True when the open note may be replaced. Reset calls this before the sample. */
+  async function confirmReplace(): Promise<boolean> {
+    if (!note.dirty) {
+      return true;
+    }
+    const choice = await askUnsaved(noteName(note.path));
+    if (choice === "cancel") {
+      return false;
+    }
+    if (choice === "discard") {
+      return true;
+    }
+    return saveCurrent();
+  }
+
+  /** Blank note. Asks first when the current text is unsaved. */
+  async function newNote() {
+    if (!inApp()) {
+      return;
+    }
+    const allowed = await confirmReplace();
+    if (!allowed) {
+      return;
+    }
+    showNote("", null);
+  }
+
+  /** Open a file. Asks first when the current text is unsaved. */
+  async function openFile() {
+    if (!inApp()) {
+      return;
+    }
+    const allowed = await confirmReplace();
+    if (!allowed) {
+      return;
+    }
+    let opened: Awaited<ReturnType<typeof openNote>>;
+    try {
+      opened = await openNote();
+    } catch {
+      return;
+    }
+    if (!opened) {
+      return;
+    }
+    showNote(opened.text, opened.path);
+  }
+
+  /** Run the File menu item that matches the id from Rust. */
+  function runMenu(id: string) {
+    if (id === "new") {
+      void newNote();
+      return;
+    }
+    if (id === "open") {
+      void openFile();
+      return;
+    }
+    if (id === "save") {
+      void saveCurrent();
+      return;
+    }
+    if (id === "save-as") {
+      void saveAsCurrent();
+    }
+  }
+
+  /** Button label. Copied! for a second after the Markdown is on the clipboard. */
+  let copyLabel = $state("Copy");
+
+  /** Drops a pending Copied! so a second copy keeps the label for a full second. */
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Copy the open Markdown. A failed clipboard leaves the button as Copy. */
+  function copyMarkdown() {
+    navigator.clipboard.writeText(note.text).then(
+      () => {
+        copyLabel = "Copied!";
+        if (copyTimer !== undefined) {
+          clearTimeout(copyTimer);
+        }
+        copyTimer = setTimeout(() => {
+          copyLabel = "Copy";
+          copyTimer = undefined;
+        }, 1000);
+      },
+      () => {
+        copyLabel = "Copy";
+      },
+    );
+  }
+
+  /** Sample note again, with no path. Asks first when the current text is unsaved. */
+  async function resetNote() {
+    if (!inApp()) {
+      return;
+    }
+    const allowed = await confirmReplace();
+    if (!allowed) {
+      return;
+    }
+    showNote(sampleNote, null);
+    if (previewPane) {
+      previewPane.scrollTop = 0;
+    }
+  }
+
+  /** The editor stays mounted when Preview hides it, so undo and the cursor survive. */
+  let editorHost: HTMLDivElement | undefined = $state();
+  let editorView: EditorView | undefined;
+
+  $effect(() => {
+    const parent = editorHost;
+    if (!parent) {
+      return;
+    }
+
+    const view = mountEditor(parent, sampleNote, onEditorChange);
+    editorView = view;
+    view.focus();
+
+    const followEditor = () => {
+      alignPreview(previewHtml);
+    };
+    view.scrollDOM.addEventListener("scroll", followEditor);
+
+    return () => {
+      view.scrollDOM.removeEventListener("scroll", followEditor);
+      view.destroy();
+      editorView = undefined;
+    };
+  });
+
+  $effect(() => {
+    if (mode === "preview") {
+      return;
+    }
+    editorView?.requestMeasure();
+  });
+
+  $effect(() => {
+    if (!inApp()) {
+      return;
+    }
+    let alive = true;
+    let stopClose: (() => void) | undefined;
+    let stopMenu: (() => void) | undefined;
+    const appWindow = getCurrentWindow();
+
+    appWindow
+      .onCloseRequested(async (event) => {
+        if (closing) {
+          return;
+        }
+        event.preventDefault();
+        const allowed = await confirmReplace();
+        if (!allowed) {
+          return;
+        }
+        closing = true;
+        await appWindow.destroy();
+      })
+      .then((stop) => {
+        if (!alive) {
+          stop();
+          return;
+        }
+        stopClose = stop;
+      });
+
+    listen<string>("menu-file", (event) => {
+      runMenu(event.payload);
+    }).then((stop) => {
+      if (!alive) {
+        stop();
+        return;
+      }
+      stopMenu = stop;
+    });
+
+    return () => {
+      alive = false;
+      stopClose?.();
+      stopMenu?.();
+    };
+  });
+
+  $effect(() => {
+    if (!inApp()) {
+      return;
+    }
+    const title = windowTitle(noteName(note.path), note.dirty);
+    void getCurrentWindow().setTitle(title);
+  });
+
+  $effect(() => {
+    if (!inApp()) {
+      return;
+    }
+    let alive = true;
+    loadThemes()
+      .then((file) => {
+        if (!alive || themeTouched) {
+          return;
+        }
+        customThemes = file.themes;
+        activeTheme = resolvedActive(file);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  });
+
+  $effect(() => {
+    if (!themeOpen) {
+      return;
+    }
+    const close = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+      const panel = document.querySelector(".theme-panel");
+      if (panel?.contains(target)) {
+        return;
+      }
+      themeOpen = false;
+    };
+    window.addEventListener("click", close);
+    return () => {
+      window.removeEventListener("click", close);
+    };
+  });
+
+  /** Rendered note. Starts as the sample so the pane is not empty. */
+  let previewHtml = $state(renderPreview(sampleNote));
+
+  /** Printed preview. Hidden on screen. The print stylesheet shows only this. */
+  let printSheet: HTMLDivElement | undefined = $state();
+
+  /**
+  Print the preview on paper, in light colors.
+  The sheet is filled in this click so the dialog is not a debounce behind.
+  */
+  function exportPdf() {
+    const html = renderPreview(note.text);
+    previewHtml = html;
+    const sheet = printSheet;
+    if (sheet) {
+      sheet.innerHTML = html;
+    }
+    window.print();
+  }
+
+  /** The preview pane is the scroller. The node inside holds the rendered blocks. */
+  let previewPane: HTMLElement | undefined = $state();
+  let previewNode: HTMLElement | undefined = $state();
+
+  /** Source line at the top of the editor. Line blocks sit under the content padding. */
+  function editorTopLine(view: EditorView): number {
+    const paddingTop = view.documentPadding.top;
+    let height = view.scrollDOM.scrollTop - paddingTop;
+    if (height < 0) {
+      height = 0;
+    }
+    const block = view.lineBlockAtHeight(height);
+    return view.state.doc.lineAt(block.from).number;
+  }
+
+  /** Move the preview to the editor's top line. No-op unless Split sync is on. */
+  function alignPreview(rendered: string) {
+    if (!syncScroll || mode !== "split") {
+      return;
+    }
+    const view = editorView;
+    const pane = previewPane;
+    const preview = previewNode;
+    if (!view || !pane || !preview) {
+      return;
+    }
+    if (rendered.trim() === "") {
+      pane.scrollTop = 0;
+      return;
+    }
+    const line = editorTopLine(view);
+    const blocks = measurePreviewBlocks(preview, pane);
+    const maxScroll = pane.scrollHeight - pane.clientHeight;
+    pane.scrollTop = scrollTopForLine(line, blocks, maxScroll);
+  }
+
+  $effect(() => {
+    if (!syncScroll || mode !== "split") {
+      return;
+    }
+    alignPreview(previewHtml);
+  });
+
+  $effect(() => {
+    const source = note.text;
+    const handle = setTimeout(() => {
+      previewHtml = renderPreview(source);
+    }, 150);
+    return () => {
+      clearTimeout(handle);
+    };
+  });
+
+  /** Open http(s) links outside the window. Anything else stays in the preview. */
+  function openPreviewLink(event: MouseEvent) {
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      return;
+    }
+    const link = target.closest("a");
+    if (!link) {
+      return;
+    }
     event.preventDefault();
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    greetMsg = await invoke("greet", { name });
+
+    const href = link.getAttribute("href") ?? "";
+    const isWebLink = href.startsWith("http://") || href.startsWith("https://");
+    if (!isWebLink) {
+      return;
+    }
+
+    openUrl(href).catch(() => {
+      window.open(href, "_blank", "noopener");
+    });
+  }
+
+  /** Catch link clicks inside the rendered note, including Enter on a focused link. */
+  function previewLinks(node: HTMLElement) {
+    node.addEventListener("click", openPreviewLink);
+    node.addEventListener("auxclick", openPreviewLink);
+    return {
+      destroy() {
+        node.removeEventListener("click", openPreviewLink);
+        node.removeEventListener("auxclick", openPreviewLink);
+      },
+    };
   }
 </script>
 
-<main class="container">
-  <h1>Welcome to Tauri + Svelte</h1>
+<svelte:head>
+  <title>Latebra</title>
+</svelte:head>
 
-  <div class="row">
-    <a href="https://vite.dev" target="_blank">
-      <img src="/vite.svg" class="logo vite" alt="Vite Logo" />
-    </a>
-    <a href="https://tauri.app" target="_blank">
-      <img src="/tauri.svg" class="logo tauri" alt="Tauri Logo" />
-    </a>
-    <a href="https://svelte.dev" target="_blank">
-      <img src="/svelte.svg" class="logo svelte-kit" alt="SvelteKit Logo" />
-    </a>
-  </div>
-  <p>Click on the Tauri, Vite, and SvelteKit logos to learn more.</p>
+<div
+  class="app"
+  data-theme={themeKind(activeTheme)}
+  style={customStyle(currentCustom)}
+>
+  <header class="toolbar">
+    <div class="toolbar-scroll">
+    <div class="toolbar-group">
+      <button type="button" onclick={() => void newNote()}>New</button>
+      <button type="button" onclick={() => void openFile()}>Open</button>
+      <button type="button" onclick={() => void saveCurrent()}>Save</button>
+      <button type="button" onclick={() => void saveAsCurrent()}>Save As</button>
+      <button type="button" onclick={copyMarkdown}>{copyLabel}</button>
+      <button type="button" onclick={exportPdf}>Export PDF</button>
+      <button type="button" onclick={() => void resetNote()}>Reset</button>
+    </div>
+    <div class="toolbar-group toolbar-modes">
+      <button
+        type="button"
+        aria-pressed={mode === "editor"}
+        onclick={() => chooseMode("editor")}
+      >
+        Editor
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === "preview"}
+        onclick={() => chooseMode("preview")}
+      >
+        Preview
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === "split"}
+        onclick={() => chooseMode("split")}
+      >
+        Split
+      </button>
+    </div>
+    <div class="toolbar-group">
+      <button type="button" aria-pressed={syncScroll} onclick={toggleSyncScroll}>
+        Sync scroll
+      </button>
+      <button
+        type="button"
+        aria-expanded={themeOpen}
+        onclick={(event) => {
+          event.stopPropagation();
+          themeOpen = !themeOpen;
+        }}
+      >
+        {activeTheme}
+      </button>
+    </div>
+    </div>
+    {#if themeOpen}
+      <div class="theme-panel" aria-label="Theme">
+        <div class="theme-list">
+          {#each themeNames as name (name)}
+            <button
+              type="button"
+              aria-pressed={activeTheme === name}
+              onclick={() => chooseTheme(name)}
+            >
+              {name}
+            </button>
+          {/each}
+        </div>
+        <div class="theme-actions">
+          <button type="button" onclick={createTheme}>New</button>
+          {#if currentCustom}
+            <button type="button" onclick={() => deleteTheme(currentCustom.name)}>Delete</button>
+          {/if}
+        </div>
+        {#if currentCustom}
+          <label class="theme-field">
+            Name
+            <input
+              type="text"
+              value={nameDraft ?? currentCustom.name}
+              oninput={(event) => (nameDraft = event.currentTarget.value)}
+              onblur={() => currentCustom && leaveName(currentCustom.name)}
+            />
+          </label>
+          {#each colorFields as field (field.key)}
+            <label class="theme-color">
+              <span>{field.label}</span>
+              <input
+                type="color"
+                value={currentCustom[field.key].toLowerCase()}
+                oninput={(event) =>
+                  currentCustom && pickColor(currentCustom.name, field.key, event.currentTarget.value)}
+              />
+              <input
+                type="text"
+                spellcheck="false"
+                value={colorText(currentCustom, field.key)}
+                oninput={(event) =>
+                  currentCustom && typeColor(currentCustom.name, field.key, event.currentTarget.value)}
+                onblur={() => currentCustom && leaveColor(currentCustom.name, field.key)}
+              />
+            </label>
+          {/each}
+          <label class="theme-field">
+            Font
+            <input
+              type="text"
+              spellcheck="false"
+              value={fontDraft ?? currentCustom.font}
+              oninput={(event) => currentCustom && typeFont(currentCustom.name, event.currentTarget.value)}
+              onblur={() => currentCustom && leaveFont(currentCustom.name)}
+            />
+          </label>
+        {/if}
+      </div>
+    {/if}
+  </header>
 
-  <form class="row" onsubmit={greet}>
-    <input id="greet-input" placeholder="Enter a name..." bind:value={name} />
-    <button type="submit">Greet</button>
-  </form>
-  <p>{greetMsg}</p>
-</main>
+  <main class="workspace">
+    <section
+      class="pane editor-pane"
+      class:is-hidden={mode === "preview"}
+      class:is-split={mode === "split"}
+      style:flex-basis={mode === "split" ? `${editorShare * 100}%` : undefined}
+      aria-label="Editor"
+    >
+      <div class="editor-host" bind:this={editorHost}></div>
+    </section>
+    {#if mode === "split"}
+      <div
+        class="split-bar"
+        role="slider"
+        aria-label="Editor width"
+        aria-orientation="horizontal"
+        aria-valuemin={20}
+        aria-valuemax={80}
+        aria-valuenow={Math.round(editorShare * 100)}
+        tabindex="0"
+        onpointerdown={dragSplit}
+        onkeydown={keySplit}
+      ></div>
+    {/if}
+    {#if mode !== "editor"}
+      <section class="pane preview-pane" aria-label="Preview" bind:this={previewPane}>
+        <div class="preview" use:previewLinks bind:this={previewNode}>
+          {@html previewHtml}
+        </div>
+      </section>
+    {/if}
+  </main>
 
-<style>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
+  <footer class="status">
+    {noteName(note.path)} · {note.dirty ? "Unsaved" : "Saved"} · UTF-8
+  </footer>
+</div>
 
-.logo.svelte-kit:hover {
-  filter: drop-shadow(0 0 2em #ff3e00);
-}
-
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
-  display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
-
-#greet-input {
-  margin-right: 5px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  a:hover {
-    color: #24c8db;
-  }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
-  }
-}
-
-</style>
+<div class="print-sheet preview" bind:this={printSheet}></div>

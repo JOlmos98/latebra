@@ -1,0 +1,97 @@
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { EditorState, type Extension } from "@codemirror/state";
+import { drawSelection, EditorView, keymap } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+
+/** The notebook from the product sketch. Opening it is not an edit. */
+export const sampleNote = `# Mi cuaderno
+
+Un lugar donde organizar mis ideas.
+
+## Tareas
+
+- [x] Crear Latebra
+- [ ] Aprender Rust
+- [ ] Leer 20 páginas
+
+## Reflexiones
+
+> La vida es aquello que hacemos de ella.
+`;
+
+/**
+Classes only. Colors live in app.css so a theme change does not rebuild the editor.
+*/
+const markdownHighlight = HighlightStyle.define([
+  { tag: tags.heading1, class: "cm-heading cm-h1" },
+  { tag: tags.heading2, class: "cm-heading cm-h2" },
+  { tag: tags.heading3, class: "cm-heading" },
+  { tag: tags.heading4, class: "cm-heading" },
+  { tag: tags.heading5, class: "cm-heading" },
+  { tag: tags.heading6, class: "cm-heading" },
+  { tag: tags.emphasis, class: "cm-emphasis" },
+  { tag: tags.strong, class: "cm-strong" },
+  { tag: tags.quote, class: "cm-quote" },
+  { tag: tags.monospace, class: "cm-code" },
+  { tag: tags.link, class: "cm-link" },
+  { tag: tags.url, class: "cm-link" },
+  { tag: tags.processingInstruction, class: "cm-mark" },
+]);
+
+/** Extensions shared by a fresh editor and a replaced document. */
+function editorExtensions(onChange: (text: string) => void): Extension[] {
+  return [
+    EditorView.lineWrapping,
+    drawSelection(),
+    history(),
+    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+    markdown({ base: markdownLanguage }),
+    syntaxHighlighting(markdownHighlight),
+    EditorView.contentAttributes.of({ "aria-label": "Markdown" }),
+    EditorView.updateListener.of((update) => {
+      if (!update.docChanged) {
+        return;
+      }
+      onChange(update.state.doc.toString());
+    }),
+  ];
+}
+
+/**
+Open a Markdown editor in parent.
+onChange receives the whole document after each edit.
+*/
+export function mountEditor(
+  parent: HTMLElement,
+  text: string,
+  onChange: (text: string) => void,
+): EditorView {
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: text,
+      extensions: editorExtensions(onChange),
+    }),
+  });
+
+  return view;
+}
+
+/**
+Replace the open note.
+Undo starts over, so the previous file cannot be undone into this one.
+*/
+export function replaceDocument(
+  view: EditorView,
+  text: string,
+  onChange: (text: string) => void,
+): void {
+  view.setState(
+    EditorState.create({
+      doc: text,
+      extensions: editorExtensions(onChange),
+    }),
+  );
+}
