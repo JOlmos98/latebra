@@ -6,10 +6,10 @@ Latebra es esa experiencia en el escritorio, con archivos locales. No es un sust
 
 ## Dónde está cada cosa
 
-- `CONTEXTO.md` — stack, diseño del MVP y lo que queda fuera. Decisión de stack: Tauri 2 + SvelteKit (estático) + TypeScript, Tailwind, CodeMirror 6, markdown-it, DOMPurify, highlight.js. Sin servidor Node, sin base de datos.
-- `ponytail.md` — cómo escribir el código. La versión más simple que una persona pueda leer. La legibilidad manda sobre reducir líneas. Sin trucos de lenguaje densos.
+- `AGENT/CONTEXTO.md` — stack, diseño del MVP y lo que queda fuera. Decisión de stack: Tauri 2 + SvelteKit (estático) + TypeScript, Tailwind, CodeMirror 6, markdown-it, DOMPurify, highlight.js. Sin servidor Node, sin base de datos.
+- `AGENT/ponytail.md` — cómo escribir el código. La versión más simple que una persona pueda leer. La legibilidad manda sobre reducir líneas. Sin trucos de lenguaje densos.
 
-## MVP (según CONTEXTO.md)
+## MVP (según AGENT/CONTEXTO.md)
 
 - Crear, abrir y guardar `.md`.
 - Editor con resaltado y vista previa en vivo.
@@ -23,5 +23,3 @@ Fuera del MVP, hasta que se pida: explorador de carpetas, pestañas, autoguardad
 ## Estado
 
 El repo parte de la plantilla Tauri + SvelteKit. Esta nota fija la intención del producto. El código de la app se escribe cuando se pida.
-
-1. A
