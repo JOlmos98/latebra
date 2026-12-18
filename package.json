@@ -23,6 +23,7 @@
     "@tauri-apps/plugin-opener": "^2",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.13.0",
+    "katex": "^0.19.1",
     "markdown-it": "^15.1.0",
     "markdown-it-task-lists": "^2.1.1"
   },

@@ -1,7 +1,13 @@
 import DOMPurify from "dompurify";
+import katex from "katex";
+import "katex/dist/katex.min.css";
 import hljs from "highlight.js/lib/common";
-import MarkdownIt, { type StateCore, type Token } from "markdown-it";
+import MarkdownIt, { type Env, type StateBlock, type StateCore, type StateInline, type Token } from "markdown-it";
 import taskLists from "markdown-it-task-lists";
+
+/** Marks a formula slot. The real KaTeX HTML is written in after DOMPurify. */
+const slotOpen = "\uE000";
+const slotClose = "\uE001";
 
 /** The only raw HTML the task-list plugin is allowed to emit. */
 const disabledCheckbox =
@@ -207,6 +213,197 @@ function preserveBlankLines(md: InstanceType<typeof MarkdownIt>): void {
   });
 }
 
+/** KaTeX HTML, or a red span with the source when the formula is rejected. */
+function renderFormula(source: string, display: boolean): string {
+  try {
+    return katex.renderToString(source, {
+      throwOnError: true,
+      displayMode: display,
+    });
+  } catch {
+    return `<span class="math-error">${escapeHtml(source)}</span>`;
+  }
+}
+
+/** The list renderPreview created, where formula HTML waits out the sanitizer. */
+function formulaSlots(env: Env | undefined): string[] | null {
+  const slots = env?.mathSlots;
+  if (!Array.isArray(slots)) {
+    return null;
+  }
+  return slots as string[];
+}
+
+/** Store formula HTML and return the marker that survives sanitizing. */
+function formulaMarker(env: Env | undefined, source: string, display: boolean): string {
+  const slots = formulaSlots(env);
+  const html = renderFormula(source, display);
+  if (!slots) {
+    return html;
+  }
+  const id = slots.length;
+  slots.push(html);
+  return `${slotOpen}${id}${slotClose}`;
+}
+
+/** Text of a block line, without the indent markdown-it already counted. */
+function blockLine(state: StateBlock, line: number): string {
+  const from = state.bMarks[line] + state.tShift[line];
+  return state.src.slice(from, state.eMarks[line]);
+}
+
+/** A line that is only the display-math fence. */
+function isDisplayFence(text: string): boolean {
+  return text.trim() === "$$";
+}
+
+/**
+One-line `$$...$$`. Null when the line is only `$$`, or the closer is missing.
+The opener and the closer must not overlap, so `$$$` does not count.
+*/
+function sameLineFormula(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("$$") || trimmed.length < 4 || !trimmed.endsWith("$$")) {
+    return null;
+  }
+  return trimmed.slice(2, -2);
+}
+
+/**
+Display math that starts a line.
+A fence wins first, so a fenced `$$` stays code. A `$$` inside a list still matches.
+*/
+function mathBlock(state: StateBlock, startLine: number, endLine: number, silent: boolean): boolean {
+  const opener = blockLine(state, startLine);
+  const trimmed = opener.trim();
+  if (!trimmed.startsWith("$$")) {
+    return false;
+  }
+
+  let formula = "";
+  let nextLine = startLine;
+  if (isDisplayFence(trimmed)) {
+    const lines: string[] = [];
+    let closed = false;
+    for (let line = startLine + 1; line < endLine; line++) {
+      const text = blockLine(state, line);
+      if (isDisplayFence(text)) {
+        closed = true;
+        nextLine = line + 1;
+        break;
+      }
+      lines.push(text);
+    }
+    if (!closed) {
+      return false;
+    }
+    formula = lines.join("\n");
+  } else {
+    const inner = sameLineFormula(opener);
+    if (inner === null) {
+      return false;
+    }
+    formula = inner;
+    nextLine = startLine + 1;
+  }
+
+  if (silent) {
+    return true;
+  }
+
+  const token = state.push("math_block", "div", 0);
+  token.block = true;
+  token.map = [startLine, nextLine];
+  token.content = formula;
+  token.markup = "$$";
+  state.line = nextLine;
+  return true;
+}
+
+function isInlineSpace(code: number): boolean {
+  return code === 0x20 || code === 0x09;
+}
+
+/**
+Closing `$` or `$$` on this same line.
+A backslash hides the next character. Inline `$` cannot sit against a space.
+`$$` inside an inline formula is not a single-dollar closer.
+*/
+function findMathCloser(src: string, from: number, max: number, display: boolean): number {
+  let pos = from;
+  while (pos < max) {
+    const code = src.charCodeAt(pos);
+    if (code === 0x0a) {
+      return -1;
+    }
+    if (code === 0x5c) {
+      pos += 2;
+      continue;
+    }
+    if (code === 0x24) {
+      const doubled = pos + 1 < max && src.charCodeAt(pos + 1) === 0x24;
+      if (display) {
+        if (doubled) {
+          return pos;
+        }
+      } else if (doubled) {
+        pos += 2;
+        continue;
+      } else if (!isInlineSpace(src.charCodeAt(pos - 1))) {
+        return pos;
+      }
+    }
+    pos += 1;
+  }
+  return -1;
+}
+
+/**
+Inline `$...$`, or `$$...$$` in the middle of a line.
+Runs after escape and backticks, so `\$` and inline code are already taken.
+*/
+function mathInline(state: StateInline, silent: boolean): boolean {
+  const start = state.pos;
+  const max = state.posMax;
+  if (state.src.charCodeAt(start) !== 0x24) {
+    return false;
+  }
+
+  const display = start + 1 < max && state.src.charCodeAt(start + 1) === 0x24;
+  const marker = display ? 2 : 1;
+  if (!display) {
+    const next = state.src.charCodeAt(start + 1);
+    if (!Number.isFinite(next) || isInlineSpace(next) || next === 0x0a) {
+      return false;
+    }
+  }
+
+  const close = findMathCloser(state.src, start + marker, max, display);
+  if (close < 0) {
+    return false;
+  }
+
+  if (!silent) {
+    const token = state.push("math_inline", "span", 0);
+    token.content = state.src.slice(start + marker, close);
+    token.markup = display ? "$$" : "$";
+  }
+  state.pos = close + marker;
+  return true;
+}
+
+/** Put each stored formula back into its marker. */
+function fillFormulaSlots(html: string, slots: string[]): string {
+  const pattern = new RegExp(`${slotOpen}(\\d+)${slotClose}`, "g");
+  return html.replace(pattern, (_match, id: string) => {
+    const slot = slots[Number(id)];
+    if (slot === undefined) {
+      return "";
+    }
+    return slot;
+  });
+}
+
 const markdown = new MarkdownIt({
   html: false,
   // A single Enter is a line break. Blank lines are kept by preserveBlankLines.
@@ -215,8 +412,22 @@ const markdown = new MarkdownIt({
 });
 
 markdown.use(taskLists, { enabled: false });
+markdown.block.ruler.after("fence", "math_block", mathBlock);
+markdown.inline.ruler.after("backticks", "math_inline", mathInline);
 preserveBlankLines(markdown);
 rememberSourceLines(markdown);
+
+markdown.renderer.rules.math_block = (tokens, index, _options, env, self) => {
+  const token = tokens[index];
+  const marker = formulaMarker(env, token.content, true);
+  return `<div class="math-block"${self.renderAttrs(token)}>${marker}</div>\n`;
+};
+
+markdown.renderer.rules.math_inline = (tokens, index, _options, env) => {
+  const token = tokens[index];
+  const marker = formulaMarker(env, token.content, token.markup === "$$");
+  return `<span class="math-inline">${marker}</span>`;
+};
 
 markdown.renderer.rules.blank_line = (tokens, index, _options, _env, self) => {
   const token = tokens[index];
@@ -266,11 +477,17 @@ function installSanitizeHooks(): void {
 /** Turn Markdown into sanitized HTML for the preview pane. */
 export function renderPreview(source: string): string {
   installSanitizeHooks();
-  const html = markdown.render(source);
-  return DOMPurify.sanitize(html, {
+  const env: Env = { mathSlots: [] };
+  const html = markdown.render(source, env);
+  const clean = DOMPurify.sanitize(html, {
     ADD_TAGS: ["input"],
     ADD_ATTR: ["disabled", "checked", "type"],
   });
+  const slots = formulaSlots(env);
+  if (!slots) {
+    return clean;
+  }
+  return fillFormulaSlots(clean, slots);
 }
 
 /** Fail at startup in dev if blank lines collapse again. */
@@ -287,6 +504,41 @@ function checkBlankLines(): void {
   }
 }
 
+/** Fail at startup in dev if formulas slip into code or skip KaTeX. */
+function checkMath(): void {
+  assertMath("$\\frac{a}{b}$", ["katex"], [], "an inline fraction");
+
+  const aligned = ["$$", "\\begin{aligned}", "x + y &= 10 \\\\", "2x - y &= 5", "\\end{aligned}", "$$"].join(
+    "\n",
+  );
+  assertMath(aligned, ["katex-display", "data-line"], [], "an aligned block");
+
+  assertMath("$ x$", [], ["katex"], "a spaced dollar is text");
+
+  const fenced = [
+    "```latex",
+    "$$\\begin{aligned} x + y &= 10 \\\\ 2x - y &= 5 \\end{aligned}$$",
+    "```",
+  ].join("\n");
+  assertMath(fenced, [], ["katex"], "a fenced formula stays code");
+
+  assertMath("$\\frac{a$\n\nsigue", ["math-error", "sigue"], [], "a broken formula keeps the next paragraph");
+}
+
+function assertMath(source: string, includes: string[], excludes: string[], label: string): void {
+  const html = renderPreview(source);
+  for (const piece of includes) {
+    if (!html.includes(piece)) {
+      throw new Error(`math failed: ${label} (missing ${piece})`);
+    }
+  }
+  for (const piece of excludes) {
+    if (html.includes(piece)) {
+      throw new Error(`math failed: ${label} (unexpected ${piece})`);
+    }
+  }
+}
+
 function assertBlankCount(source: string, expected: number, label: string): void {
   const html = renderPreview(source);
   const found = html.split("blank-line").length - 1;
@@ -297,4 +549,5 @@ function assertBlankCount(source: string, expected: number, label: string): void
 
 if (import.meta.env.DEV && typeof window !== "undefined") {
   checkBlankLines();
+  checkMath();
 }

@@ -80,6 +80,95 @@ function offsetInGap(line: number, blocks: SourceBlock[]): number {
   return 0;
 }
 
+/**
+Source line that sits at `offset` in the preview.
+The inverse of scrollTopForLine, before the pane clamps the offset.
+*/
+export function lineForScrollTop(offset: number, blocks: SourceBlock[]): number {
+  if (blocks.length === 0) {
+    return 1;
+  }
+  const match = tightestBlockAt(offset, blocks);
+  if (match) {
+    return lineInsideBlock(offset, match);
+  }
+  return lineInGap(offset, blocks);
+}
+
+/** The smallest block whose box contains the offset. A later tie wins, so a child beats its parent. */
+function tightestBlockAt(offset: number, blocks: SourceBlock[]): SourceBlock | null {
+  let chosen: SourceBlock | null = null;
+  for (const block of blocks) {
+    const containsOffset = block.top <= offset && offset < block.top + block.height;
+    if (!containsOffset) {
+      continue;
+    }
+    if (!chosen) {
+      chosen = block;
+      continue;
+    }
+    const chosenSpan = chosen.end - chosen.start;
+    const blockSpan = block.end - block.start;
+    if (blockSpan <= chosenSpan) {
+      chosen = block;
+    }
+  }
+  return chosen;
+}
+
+/** The same fraction scrollTopForLine used, rounded back to a line inside the block. */
+function lineInsideBlock(offset: number, block: SourceBlock): number {
+  const lineCount = block.end - block.start + 1;
+  if (block.height === 0) {
+    return block.start;
+  }
+  const fraction = (offset - block.top) / block.height;
+  return clampLine(Math.round(block.start + fraction * lineCount), block.start, block.end);
+}
+
+/** A blank line sits between the previous block's bottom and the next block's top. */
+function lineInGap(offset: number, blocks: SourceBlock[]): number {
+  let previous: SourceBlock | null = null;
+  let next: SourceBlock | null = null;
+  for (const block of blocks) {
+    const bottom = block.top + block.height;
+    if (bottom <= offset && (!previous || bottom >= previous.top + previous.height)) {
+      previous = block;
+    }
+    if (block.top > offset && (!next || block.top < next.top)) {
+      next = block;
+    }
+  }
+
+  if (previous && next) {
+    const previousBottom = previous.top + previous.height;
+    const gap = next.top - previousBottom;
+    const gapLines = next.start - previous.end;
+    if (gap === 0) {
+      return previous.end;
+    }
+    const fraction = (offset - previousBottom) / gap;
+    return Math.round(previous.end + fraction * gapLines);
+  }
+  if (previous) {
+    return previous.end;
+  }
+  if (next) {
+    return next.start;
+  }
+  return 1;
+}
+
+function clampLine(line: number, start: number, end: number): number {
+  if (line < start) {
+    return start;
+  }
+  if (line > end) {
+    return end;
+  }
+  return line;
+}
+
 function clampScroll(offset: number, maxScroll: number): number {
   const upper = maxScroll < 0 ? 0 : maxScroll;
   if (offset < 0) {
@@ -158,11 +247,33 @@ function checkScrollMath(): void {
   ];
   assertScroll(scrollTopForLine(4, nested, 1000), 30, "inner block wins");
   assertScroll(scrollTopForLine(5, blocks, 50), 50, "clamped to the pane");
+
+  assertRoundTrip(1, blocks, "start of a block");
+  assertRoundTrip(4, blocks, "middle line of a block");
+  assertRoundTrip(2, blocks, "blank line between blocks");
+  assertRoundTrip(5, blocks, "last line of a block");
+  assertRoundTrip(4, nested, "inner block wins");
+  assertScrollLine(lineForScrollTop(50, blocks), 4, "clamped edge sits on an earlier line");
 }
 
 function assertScroll(actual: number, expected: number, label: string): void {
   if (actual !== expected) {
     throw new Error(`scrollTopForLine failed: ${label} (got ${actual}, want ${expected})`);
+  }
+}
+
+/** Line to scroll and back. maxScroll stays loose so the pane does not clip the offset. */
+function assertRoundTrip(line: number, blocks: SourceBlock[], label: string): void {
+  const top = scrollTopForLine(line, blocks, 1000);
+  const back = lineForScrollTop(top, blocks);
+  if (back !== line) {
+    throw new Error(`scroll round trip failed: ${label} (line ${line} -> ${top} -> ${back})`);
+  }
+}
+
+function assertScrollLine(actual: number, expected: number, label: string): void {
+  if (actual !== expected) {
+    throw new Error(`lineForScrollTop failed: ${label} (got ${actual}, want ${expected})`);
   }
 }
 

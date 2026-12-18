@@ -185,6 +185,18 @@ body {
   font-size: 13px;
 }
 
+.status-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-version {
+  margin-left: auto;
+  flex: none;
+}
+
 .workspace {
   display: flex;
   flex: 1;
@@ -254,7 +266,7 @@ body {
 .app .cm-scroller {
   overflow: auto;
   font-family: inherit;
-  font-size: 15px;
+  font-size: calc(15px * var(--text-scale, 1));
   line-height: 1.55;
 }
 
@@ -315,6 +327,10 @@ body {
   line-height: var(--preview-line);
 }
 
+.preview-pane .preview {
+  font-size: calc(15px * var(--text-scale, 1));
+}
+
 .preview > :first-child {
   margin-top: 0;
 }
@@ -338,6 +354,61 @@ body {
   font-size: 1.3em;
 }
 
+/* Heading numbers. The box creates the counters.
+   counter-set writes that same counter. counter-reset would nest a new one
+   that the next heading, a sibling, cannot see. */
+.preview.numbered {
+  counter-reset: h2 h3 h4 h5 h6;
+}
+
+.preview.numbered h1 {
+  counter-set: h2 0 h3 0 h4 0 h5 0 h6 0;
+}
+
+.preview.numbered h2 {
+  counter-increment: h2;
+  counter-set: h3 0 h4 0 h5 0 h6 0;
+}
+
+.preview.numbered h2::before {
+  content: counter(h2) ". ";
+}
+
+.preview.numbered h3 {
+  counter-increment: h3;
+  counter-set: h4 0 h5 0 h6 0;
+}
+
+.preview.numbered h3::before {
+  content: counter(h2) "." counter(h3) ". ";
+}
+
+.preview.numbered h4 {
+  counter-increment: h4;
+  counter-set: h5 0 h6 0;
+}
+
+.preview.numbered h4::before {
+  content: counter(h2) "." counter(h3) "." counter(h4) ". ";
+}
+
+.preview.numbered h5 {
+  counter-increment: h5;
+  counter-set: h6 0;
+}
+
+.preview.numbered h5::before {
+  content: counter(h2) "." counter(h3) "." counter(h4) "." counter(h5) ". ";
+}
+
+.preview.numbered h6 {
+  counter-increment: h6;
+}
+
+.preview.numbered h6::before {
+  content: counter(h2) "." counter(h3) "." counter(h4) "." counter(h5) "." counter(h6) ". ";
+}
+
 .preview p,
 .preview ul,
 .preview ol,
@@ -354,6 +425,15 @@ body {
   padding: 0;
   border: 0;
   list-style: none;
+}
+
+.preview .math-error {
+  color: #9f2d2d;
+}
+
+[data-theme="dark"] .preview .math-error,
+[style*="color-scheme:dark"] .preview .math-error {
+  color: #ffb4ab;
 }
 
 .preview a {

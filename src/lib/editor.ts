@@ -4,6 +4,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { moveLinesDown, moveLinesUp } from "./move-lines";
 
 /** The notebook from the product sketch. Opening it is not an edit. */
 export const sampleNote = `# Mi cuaderno
@@ -40,13 +41,26 @@ const markdownHighlight = HighlightStyle.define([
   { tag: tags.processingInstruction, class: "cm-mark" },
 ]);
 
+/** Shift-Alt copies a line in the default keymap. Swallow that chord. */
+function leaveLine(): boolean {
+  return true;
+}
+
 /** Extensions shared by a fresh editor and a replaced document. */
 function editorExtensions(onChange: (text: string) => void): Extension[] {
   return [
     EditorView.lineWrapping,
     drawSelection(),
     history(),
-    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+    keymap.of([
+      { key: "Alt-ArrowUp", run: moveLinesUp, preventDefault: true },
+      { key: "Alt-ArrowDown", run: moveLinesDown, preventDefault: true },
+      { key: "Shift-Alt-ArrowUp", run: leaveLine, preventDefault: true },
+      { key: "Shift-Alt-ArrowDown", run: leaveLine, preventDefault: true },
+      ...defaultKeymap,
+      ...historyKeymap,
+      indentWithTab,
+    ]),
     markdown({ base: markdownLanguage }),
     syntaxHighlighting(markdownHighlight),
     EditorView.contentAttributes.of({ "aria-label": "Markdown" }),

@@ -1,21 +1,78 @@
-Ocho pasos, en este orden. Cada uno se puede cerrar y probar antes de pasar al siguiente. Svelte pinta la pantalla. Rust abre, guarda y recuerda. El CSS queda en ficheros que se leen de arriba abajo.
+Las seis piezas se pueden hacer y probar por separado. Cada una deja el comportamiento ya cerrado.
 
-La web de referencia aporta la barra (Abrir, Copiar, Exportar PDF, Restablecer, Sync scroll y tema), la preview en vivo y el scroll sincronizado opcional: al bajar el editor, la preview sigue. El sentido inverso no está en esa web, así que no entra. Del escritorio salen archivos, el diálogo de cambios sin guardar, el menú nativo y los temas propios.
+## 1. Scroll en los dos sentidos
 
-1. **Cáscara de la ventana.** Se quita la pantalla de saludo y queda la app vacía pero ya con su forma: barra de botones, dos paneles, barra de estado y los tres modos (editor, lectura, dividido), partido al arrancar. El CSS propio define las variables de claro y oscuro, con un conmutador en memoria para poder ver los dos. Hecho cuando la ventana se reconoce como Latebra y los modos enseñan u ocultan paneles, todavía sin editor de verdad.
+El editor ya mueve la preview con `scrollTopForLine` y las marcas `data-line` de `src/lib/scroll.ts`. Hay que añadir la función inversa y engancharla al scroll de la preview.
 
-2. **Editor.** CodeMirror 6 con resaltado de Markdown, en un estado simple: texto, ruta y si hay cambios. Escribir, deshacer y seleccionar funcionan con lo que trae el editor. Hecho cuando se puede escribir un documento largo y el modo lectura oculta ese panel.
+En `scroll.ts`, una función que, dado el `scrollTop` de la preview y los mismos bloques medidos, devuelva la línea de origen. Recorre el camino al revés: dentro de un bloque, la fracción de alto vuelve a una línea; en un hueco entre bloques, cae en la línea en blanco que ya interpola `scrollTopForLine`. Si hay bloques anidados, gana el más pequeño, igual que ahora. El redondeo se ajusta hasta que un viaje de ida y vuelta (línea → scroll → línea) no se desplace. Eso se añade al chequeo de desarrollo que ya vive en ese fichero.
 
-3. **Preview en vivo.** `markdown-it` con tablas, tachado y tareas, HTML saneado con DOMPurify, y highlight.js solo en los bloques de código. Se actualiza con un pequeño retardo al escribir. Los enlaces `http` se abren fuera. Las imágenes `https` se ven. El CSS de la preview, escrito por nosotros y fácil de leer, cubre títulos, listas, tareas, citas, código, tablas y reglas. Hecho cuando el texto del boceto (tareas incluidas) se lee bien en claro y en oscuro.
+En `+page.svelte`, el listener de scroll de la preview solo actúa con Sync scroll encendido y en modo dividido. Lleva el scroll del editor hasta esa línea, con la misma cuenta de padding que ya usa `editorTopLine`, de forma que la línea quede arriba. El cursor no se toca.
 
-4. **Sync scroll, opcional.** Un interruptor en la barra, activado al arrancar, como en la web. Con él encendido, el scroll del editor mueve la preview hasta el bloque que corresponde a la línea superior. Hecho cuando se puede apagar y cada panel vuelve a moverse por su cuenta.
+Un candado evita que los dos paneles se persigan: mientras un lado aplica el scroll del otro, el listener del lado que se está moviendo no responde. Cuando el Markdown se vuelve a pintar, sigue mandando el editor, como ahora. Un scroll del usuario en la preview pasa a mandar ella.
 
-5. **Archivos, en Rust.** Comandos legibles para elegir, leer y escribir UTF-8, y para preguntar Guardar / Descartar / Cancelar. Nuevo, Abrir, Guardar y Guardar como. El primer guardado de un archivo sin ruta abre Guardar como. Lo mismo pregunta antes de Nuevo, Abrir, Restablecer o cerrar la ventana si hay cambios. Menú nativo Archivo y los mismos botones en la barra. Atajos Ctrl+N, Ctrl+O y Ctrl+S. Hecho cuando se puede cerrar a mitad de una frase, volver a abrir y encontrar el archivo intacto.
+Hecho cuando, con Sync scroll y en dividido, bajar la preview mueve el editor, bajar el editor mueve la preview, y el cursor sigue en la frase donde estaba.
 
-6. **El resto de la barra de la web.** Copiar el Markdown, Restablecer al texto de ejemplo (pasando por el diálogo del paso 5) y Exportar PDF de solo la preview. La barra de estado muestra el nombre, si está guardado y UTF-8. El título de la ventana lleva el nombre del archivo. Hecho cuando esos tres botones hacen lo mismo que en la web, con archivos de verdad.
+## 2. LaTeX con KaTeX en la preview
 
-7. **Temas, en Rust y en Svelte.** Claro y oscuro vienen de serie y no se borran. Se pueden crear otros: un puñado de variables (fondos de app, editor y preview, texto, texto secundario, acento, bordes y fuente), con selector de color y un campo que acepta hex o `rgb()`. Rust guarda un fichero de texto legible en la carpeta de configuración de la app, con los temas y cuál estaba activo. Al abrir, se aplica ese. Si ya no existe, se usa el tema del sistema, claro u oscuro. Hecho cuando un tema propio sobrevive al cierre, y al borrar ese fichero a mano la app arranca igual con el tema del sistema.
+Una sola dependencia nueva: `katex`, con su CSS y sus fuentes. Sin plugin de markdown-it.
 
-8. **Recorrido de cierre.** Un pase por el flujo entero: escribir, ver la preview, sincronizar el scroll, copiar, exportar, guardar, cerrar con cambios, reabrir, cambiar de tema y arrancar sin el tema que había. Se corrige lo que no cuadre. Hecho cuando ese recorrido se completa en Windows sin perder texto.
+En `src/lib/preview.ts`, dos reglas delante del resto:
 
-Siguen fuera: imágenes y enlaces a archivos locales, explorador, pestañas, autoguardado, búsqueda, wikilinks, Mermaid, LaTeX y el binario de Linux en esta máquina.
+- Bloque `$$...$$`, de una o varias líneas. El token guarda el mapa de líneas para que el scroll siga cayendo en esa fórmula. El ejemplo con `aligned` entra por aquí.
+- Inline `$...$` en el texto, también dentro de tablas. El `$` de apertura no puede ir seguido de espacio, ni el de cierre precedido de espacio. `$$` no cuenta como inline. Un `\$` se queda en dólar. Lo que está en código en línea o en un bloque vallado no se toca. El bloque `latex` de la chuleta sigue viéndose como código.
+
+KaTeX pinta la fórmula y el HTML se inserta después de DOMPurify. Si pasa antes, el saneado se lleva los `style` con los que KaTeX coloca los símbolos. Una fórmula que KaTeX rechace se sustituye por un `span` rojo con el texto original, y el resto de la nota se renderiza igual. El rojo vive en `app.css` y se lee en claro y en oscuro.
+
+El chequeo de desarrollo de la preview gana cuatro casos: una inline de la chuleta (`$\frac{a}{b}$`), el bloque `aligned`, un `$ x$` que debe seguir siendo texto, y el bloque vallado que debe seguir siendo código.
+
+Hecho cuando la chuleta `AGENT/ejemplo_latex_obsidian.md` se lee en la preview como en Obsidian, en claro y en oscuro, y el editor sigue mostrando los dólares.
+
+## 3. Encabezados numerados en la preview
+
+Solo CSS y un checkbox. El Markdown no se vuelve a procesar.
+
+El checkbox va en la barra, al lado de Sync scroll, con una etiqueta en inglés como el resto de la barra (`Number headings`). Arranca apagado y no se guarda.
+
+Con él activo, el contenedor de la preview y la hoja de impresión llevan la misma clase. Los números salen con contadores:
+
+- `h1` no pinta número y reinicia la cuenta.
+- `h2` incrementa el primer número y reinicia lo que cuelga de él. Igual hacia abajo hasta `h6`.
+- El texto es `1.` , `1.1.` , `1.1.1.` con el punto al final.
+- Un nivel saltado deja el hueco en 0: `##` y luego `####` se leen `1.` y `1.0.1.`
+- Al salir de nivel, el padre sigue su propia cuenta: después de `1.1.` un `##` es `2.`
+
+Un encabezado escrito con líneas de subrayado (`===`, `---`) es un `h1` o un `h2` para markdown-it, así que entra en la misma cuenta.
+
+El zoom del punto 5 no usa esta clase. La numeración sí llega al PDF, porque la hoja de impresión es la preview en papel.
+
+Hecho cuando el checkbox apagado deja los títulos como ahora, encendido sigue el recorrido `1.` / `1.1.` / `2.` / `2.1.1.`, un segundo `#` vuelve a empezar en `1.`, y Exportar PDF repite esos números.
+
+## 4. Versión en la barra de estado
+
+La versión se lee de `package.json` (`resolveJsonModule` ya está activo). El título de la ventana se queda en `nombre — Latebra`.
+
+El pie deja de ser una sola frase. A la izquierda sigue `nombre · Saved · UTF-8`. A la derecha, en la misma fila, `0.1.2`, empujado con el hueco flexible que ya permite el flex del `.status`. El color y el tamaño siguen siendo los del pie.
+
+Hecho cuando, con una nota sin guardar y con otra guardada, la versión permanece a la derecha y alineada con UTF-8, y la barra de tareas sigue mostrando solo el nombre y Latebra.
+
+## 5. Tamaño de la fuente del editor y de la preview
+
+Una sola escala para los dos, guardada en memoria. Base 15px, del 50% al 200% en pasos de 10 puntos (50, 60, …, 200). Ctrl y «+» sube, Ctrl y «−» baja, Ctrl y 0 vuelve a 15px. En el tope, la tecla no hace nada. No se guarda al cerrar.
+
+Las teclas cubren el «+» y el «−» del teclado numérico y, en un teclado español, Ctrl+Shift en la tecla del «+». El listener va en la ventana, en captura, con `preventDefault`, también si el foco está en el panel de temas. `zoomHotkeysEnabled` ya nace en false; no hace falta tocarlo. Si aun así el WebView cambiara el zoom de toda la ventana, ese `preventDefault` es el que lo corta.
+
+El tamaño se aplica al scroller de CodeMirror (hoy fijo a 15px en `app.css`) y a la preview de pantalla. Los títulos en `em` crecen con él. La barra, el pie y la hoja de impresión se quedan en 15px. Después de cada cambio se llama a `requestMeasure()` para que el cursor y el scroll del editor no se queden con la medida anterior.
+
+Hecho cuando Ctrl y «+» agrandan solo el texto de los dos paneles, Ctrl y «−» lo reducen, Ctrl y 0 lo devuelve a 15px, y un PDF exportado a mitad de zoom sale al tamaño normal.
+
+## 6. Alt+↑ y Alt+↓ mueven líneas
+
+El atajo vive en el keymap del editor, en `src/lib/editor.ts`. Solo actúa con el foco en el editor.
+
+La selección se extiende a líneas enteras. Si el cursor está al principio de una línea y la selección viene de más arriba, esa línea de abajo no entra en el movimiento. Sin selección, se mueve la línea del cursor. Esas líneas se intercambian con la de encima o la de abajo, y el cursor se queda dentro del bloque movido. Una sola transacción, para que deshacer deshaga el salto entero. En la primera línea, Alt+↑ no hace nada. En la última, Alt+↓ no hace nada.
+
+La cuenta del rango (qué líneas entran y con cuál se cambian) queda en una función pura, con un chequeo de desarrollo: una selección a caballo de dos líneas y el caso del cursor justo al principio de la línea siguiente.
+
+Hecho cuando Alt+↑ y Alt+↓ saltan la línea o el bloque seleccionado, deshacer lo devuelve, y en los bordes del documento la nota no cambia.
+
+Siguen fuera: imágenes y enlaces a archivos locales, explorador, pestañas, autoguardado, búsqueda, wikilinks, Mermaid y el binario de Linux en esta máquina.
