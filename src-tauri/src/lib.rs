@@ -1,8 +1,10 @@
 mod files;
 mod i18n;
+mod pdf;
 mod themes;
 
 use files::{ask_unsaved, open_note, save_note_as, write_note};
+use pdf::{load_pdf, save_pdf};
 use themes::{load_themes, save_themes};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::{Emitter, Manager};
@@ -25,6 +27,8 @@ pub fn run() {
             ask_unsaved,
             load_themes,
             save_themes,
+            load_pdf,
+            save_pdf,
             set_language
         ])
         .run(tauri::generate_context!())

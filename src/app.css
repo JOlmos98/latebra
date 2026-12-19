@@ -212,7 +212,8 @@ body {
   padding: 4px 8px;
 }
 
-.theme-panel input[type="color"] {
+.theme-panel input[type="color"],
+.pdf-dialog input[type="color"] {
   width: 28px;
   height: 28px;
   padding: 0;
@@ -220,6 +221,83 @@ body {
   border-radius: 6px;
   background: transparent;
   cursor: pointer;
+}
+
+.pdf-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, #000 45%, transparent);
+}
+
+.pdf-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, 100%);
+  max-height: min(86vh, 640px);
+  overflow: auto;
+  padding: 16px;
+  background: var(--bar);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.pdf-dialog h2 {
+  margin: 0;
+  font-size: 1.05em;
+  font-weight: 650;
+}
+
+.pdf-field,
+.pdf-color,
+.pdf-check {
+  display: grid;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.pdf-field {
+  grid-template-columns: 140px 1fr;
+}
+
+.pdf-color {
+  grid-template-columns: 140px 28px 1fr;
+}
+
+.pdf-check {
+  grid-template-columns: 18px 1fr;
+}
+
+.pdf-dialog input[type="text"],
+.pdf-dialog input[type="number"],
+.pdf-dialog select {
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--button);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.pdf-notice {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.pdf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .status {
@@ -648,6 +726,8 @@ button:focus-visible {
     color-scheme: light;
     background: #fff;
     color: #1c1c1c;
+    font-family: var(--pdf-font, "Segoe UI", sans-serif);
+    font-size: var(--pdf-font-pt, 12pt);
   }
 
   .print-sheet,
@@ -673,9 +753,19 @@ button:focus-visible {
   .print-sheet h5,
   .print-sheet h6 {
     break-after: avoid;
+    color: var(--pdf-heading, #1c1c1c);
+  }
+
+  .print-sheet.hide-checkboxes .task-list-item-checkbox {
+    display: none;
+  }
+
+  .print-sheet.hide-code pre {
+    display: none;
   }
 }
 
 @page {
-  margin: 16mm;
+  size: A4;
+  margin: 20mm;
 }

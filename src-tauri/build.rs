@@ -8,6 +8,8 @@ fn main() {
                 "ask_unsaved",
                 "load_themes",
                 "save_themes",
+                "load_pdf",
+                "save_pdf",
                 "set_language",
             ]),
         ),

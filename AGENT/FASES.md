@@ -1,78 +1,124 @@
-Las seis piezas se pueden hacer y probar por separado. Cada una deja el comportamiento ya cerrado.
+Hoy **Exportar PDF** rellena `.print-sheet` y llama a `window.print()`. El papel sale en claro, a 16 mm, sin encabezado, pie ni número. **Number headings** de la barra también numera esa hoja. Los temas van a `themes.json`; el idioma ya está en inglés, español y francés.
 
-## 1. Scroll en los dos sentidos
+## Decisiones cerradas
 
-El editor ya mueve la preview con `scrollTopForLine` y las marcas `data-line` de `src/lib/scroll.ts`. Hay que añadir la función inversa y engancharla al scroll de la preview.
+### Flujo de exportación
 
-En `scroll.ts`, una función que, dado el `scrollTop` de la preview y los mismos bloques medidos, devuelva la línea de origen. Recorre el camino al revés: dentro de un bloque, la fracción de alto vuelve a una línea; en un hueco entre bloques, cae en la línea en blanco que ya interpola `scrollTopForLine`. Si hay bloques anidados, gana el más pequeño, igual que ahora. El redondeo se ajusta hasta que un viaje de ida y vuelta (línea → scroll → línea) no se desplace. Eso se añade al chequeo de desarrollo que ya vive en ese fichero.
+- **Exportar PDF** abre un diálogo de Latebra con todas las opciones y un botón para imprimir.
+- Al confirmar, se abre el diálogo del sistema (`window.print()`).
+- En el diálogo de Latebra hay un aviso: dejar los márgenes del sistema y apagar sus encabezados y pies.
+- Encabezado, pie y número de página se pintan en los márgenes CSS `@page` (`@top-*`, `@bottom-*`, `counter(page)`, `counter(pages)`).
+- **Imprimir** guarda las opciones en disco. **Cancelar** cierra el diálogo y deja las opciones como estaban.
+- Las opciones viven en un fichero junto a `themes.json`, con el mismo patrón de carga, guardado temporal y reemplazo.
+- El nombre del documento del diálogo no se guarda. Cada exportación parte de la nota abierta.
 
-En `+page.svelte`, el listener de scroll de la preview solo actúa con Sync scroll encendido y en modo dividido. Lleva el scroll del editor hasta esa línea, con la misma cuenta de padding que ya usa `editorTopLine`, de forma que la línea quede arriba. El cursor no se toca.
+### Aspecto por defecto
 
-Un candado evita que los dos paneles se persigan: mientras un lado aplica el scroll del otro, el listener del lado que se está moviendo no responde. Cuando el Markdown se vuelve a pintar, sigue mandando el editor, como ahora. Un scroll del usuario en la preview pasa a mandar ella.
+- Fondo blanco y texto `#1c1c1c`, fijos. El PDF no usa el tema oscuro ni Latebra como papel.
+- Encabezados `#1c1c1c` hasta que se cambie su color.
+- Encabezado, pie y número de página apagados.
+- Numeración de títulos del PDF apagada.
+- Casillas y bloques de código visibles.
+- Si el número está activo, también sale en la primera página.
+- Papel A4. Margen 20 mm. Cuerpo 12 pt.
+- Familia tipográfica del tema activo. En Light, Dark y Latebra eso es Segoe UI; en un tema propio, la fuente de ese tema.
+- El zoom de pantalla (Ctrl +, −, 0) sigue fuera del PDF.
 
-Hecho cuando, con Sync scroll y en dividido, bajar la preview mueve el editor, bajar el editor mueve la preview, y el cursor sigue en la frase donde estaba.
+### Color y títulos
 
-## 2. LaTeX con KaTeX en la preview
+- Solo se configura el color de `h1`–`h6`. Ese color pinta también el número `1.` / `1.1.`.
+- Enlaces, citas, casillas, bordes y código siguen el aspecto claro actual de `:root`.
+- El diálogo PDF tiene su propio interruptor de numerar títulos, independiente del botón de la barra. El botón de la barra solo afecta a la preview.
+- El formato de numeración es el de la preview: `h1` sin número y reinicia la cuenta; `h2` = `1.`; `h3` = `1.1.`; un nivel saltado deja el hueco en 0.
 
-Una sola dependencia nueva: `katex`, con su CSS y sus fuentes. Sin plugin de markdown-it.
+### Encabezado, pie y nombre
 
-En `src/lib/preview.ts`, dos reglas delante del resto:
+- Encabezado: vacío, nombre del documento, primer título de cualquier nivel (`h1`–`h6`), o texto libre.
+- Si el origen es el primer título y la nota no tiene ninguno, el encabezado queda vacío.
+- En el diálogo hay un campo para corregir el nombre antes de imprimir. Se muestra sin `.md`.
+- Si la nota no tiene archivo, el valor de partida es `Untitled` / `Sin título` / `Sans titre`, según el idioma.
+- Ese campo solo alimenta el encabezado cuando el origen es el nombre del documento. No renombra el `.md` ni cambia el título de la ventana.
+- Pie: un texto libre. Vacío = sin pie.
 
-- Bloque `$$...$$`, de una o varias líneas. El token guarda el mapa de líneas para que el scroll siga cayendo en esa fórmula. El ejemplo con `aligned` entra por aquí.
-- Inline `$...$` en el texto, también dentro de tablas. El `$` de apertura no puede ir seguido de espacio, ni el de cierre precedido de espacio. `$$` no cuenta como inline. Un `\$` se queda en dólar. Lo que está en código en línea o en un bloque vallado no se toca. El bloque `latex` de la chuleta sigue viéndose como código.
+### Número de página
 
-KaTeX pinta la fórmula y el HTML se inserta después de DOMPurify. Si pasa antes, el saneado se lleva los `style` con los que KaTeX coloca los símbolos. Una fórmula que KaTeX rechace se sustituye por un `span` rojo con el texto original, y el resto de la nota se renderiza igual. El rojo vive en `app.css` y se lee en claro y en oscuro.
+- Seis sitios: izquierda, centro o derecha, arriba o abajo.
+- El texto del encabezado o del pie se queda en el centro de su margen. Si el número pide ese mismo hueco, el número ocupa el lado elegido y el texto pasa al centro.
+- Formatos: `1`, `1 / 8`, o la forma con palabra según el idioma: `Page 1` en inglés, `Página 1` en español, `Page 1` en francés. Por defecto `1`.
+- Interruptor para ocultar encabezado y pie en la primera página.
+- Interruptor para mostrar u ocultar el número en la primera página.
+- La primera página del PDF es la portada. El texto de la nota empieza en esa misma hoja. No hay una hoja de portada aparte.
 
-El chequeo de desarrollo de la preview gana cuatro casos: una inline de la chuleta (`$\frac{a}{b}$`), el bloque `aligned`, un `$ x$` que debe seguir siendo texto, y el bloque vallado que debe seguir siendo código.
+### Márgenes, tamaño y contenido
 
-Hecho cuando la chuleta `AGENT/ejemplo_latex_obsidian.md` se lee en la preview como en Obsidian, en claro y en oscuro, y el editor sigue mostrando los dólares.
+- Margen configurable entre 10 mm y 30 mm. Por defecto 20 mm. Un valor fuera de rango vuelve al último válido.
+- Si hay encabezado o pie, el margen vertical crece lo justo para que quepa el texto del margen.
+- Tamaño de letra del PDF configurable. Por defecto 12 pt.
+- Interruptor para ocultar el recuadro de las casillas y dejar el texto de la tarea.
+- Interruptor para ocultar los bloques `pre` y dejar el código en línea.
 
-## 3. Encabezados numerados en la preview
+### Idioma
 
-Solo CSS y un checkbox. El Markdown no se vuelve a procesar.
+- El diálogo, el aviso, los botones y el formato `Page` / `Página` siguen el idioma activo: inglés, español o francés.
 
-El checkbox va en la barra, al lado de Sync scroll, con una etiqueta en inglés como el resto de la barra (`Number headings`). Arranca apagado y no se guarda.
+---
 
-Con él activo, el contenedor de la preview y la hoja de impresión llevan la misma clase. Los números salen con contadores:
+## Fase 1. Diálogo, persistencia y valores por defecto
 
-- `h1` no pinta número y reinicia la cuenta.
-- `h2` incrementa el primer número y reinicia lo que cuelga de él. Igual hacia abajo hasta `h6`.
-- El texto es `1.` , `1.1.` , `1.1.1.` con el punto al final.
-- Un nivel saltado deja el hueco en 0: `##` y luego `####` se leen `1.` y `1.0.1.`
-- Al salir de nivel, el padre sigue su propia cuenta: después de `1.1.` un `##` es `2.`
+Objetivo: Exportar PDF deja de imprimir al momento. Abre el diálogo, carga lo guardado y, al imprimir, persiste las opciones. El papel de esta fase puede seguir siendo el de ahora; el aspecto configurable entra en las fases 2 y 3.
 
-Un encabezado escrito con líneas de subrayado (`===`, `---`) es un `h1` o un `h2` para markdown-it, así que entra en la misma cuenta.
+**Fichero de opciones.** Mismo sitio que los temas: carpeta de configuración de la app, archivo `pdf.json`. Campos: color de encabezados, numerar títulos, origen del encabezado, texto libre del encabezado, texto del pie, número activo, posición del número, formato del número, ocultar encabezado y pie en la primera página, número en la primera página, margen, tamaño de letra, ocultar casillas, ocultar bloques de código. El nombre del documento no entra en el fichero.
 
-El zoom del punto 5 no usa esta clase. La numeración sí llega al PDF, porque la hoja de impresión es la preview en papel.
+**Rust.** Un módulo al estilo de `themes.rs`: `load_pdf` y `save_pdf`, lectura tolerante si el fichero falta o está roto (entonces valen los defaults), escritura a temporal y `rename`. Comandos en `lib.rs`, permisos `allow-load-pdf` y `allow-save-pdf` en `capabilities/default.json`. Un test de ida y vuelta como el de temas.
 
-Hecho cuando el checkbox apagado deja los títulos como ahora, encendido sigue el recorrido `1.` / `1.1.` / `2.` / `2.1.1.`, un segundo `#` vuelve a empezar en `1.`, y Exportar PDF repite esos números.
+**Frontend.** `src/lib/pdf.ts` con el tipo, los defaults cerrados arriba, carga y guardado (fuera de Tauri, defaults en memoria), recorte del margen a 10–30 mm, y el nombre de partida: archivo sin `.md`, o `t(lang, "untitled")`. Chequeo de desarrollo: defaults, margen fuera de rango, y quitar `.md`.
 
-## 4. Versión en la barra de estado
+**Diálogo.** En `+page.svelte`, Exportar PDF cierra el menú File y abre el diálogo. Al abrir: copia las opciones guardadas a un borrador, rellena el nombre desde la nota, cierra Theme / File / Language. El diálogo muestra todos los controles de las decisiones cerradas, aunque el papel aún no los use. Textos nuevos en `en`, `es` y `fr` de `i18n.ts`. Cancelar y Escape descartan el borrador. Imprimir valida el margen, guarda el borrador, cierra el diálogo y sigue el `exportPdf()` actual.
 
-La versión se lee de `package.json` (`resolveJsonModule` ya está activo). El título de la ventana se queda en `nombre — Latebra`.
+**Hecho cuando:** Exportar PDF abre el diálogo; Cancelar no imprime ni cambia lo guardado; Imprimir guarda y abre el diálogo del sistema; al reabrir Latebra, las opciones siguen; el nombre sale sin `.md` y no se recuerda entre notas; el diálogo se lee en los tres idiomas.
 
-El pie deja de ser una sola frase. A la izquierda sigue `nombre · Saved · UTF-8`. A la derecha, en la misma fila, `0.1.2`, empujado con el hueco flexible que ya permite el flex del `.status`. El color y el tamaño siguen siendo los del pie.
+---
 
-Hecho cuando, con una nota sin guardar y con otra guardada, la versión permanece a la derecha y alineada con UTF-8, y la barra de tareas sigue mostrando solo el nombre y Latebra.
+## Fase 2. Aspecto del cuerpo del PDF
 
-## 5. Tamaño de la fuente del editor y de la preview
+Objetivo: el papel usa las opciones de cuerpo. Encabezado, pie y número siguen para la fase 3.
 
-Una sola escala para los dos, guardada en memoria. Base 15px, del 50% al 200% en pasos de 10 puntos (50, 60, …, 200). Ctrl y «+» sube, Ctrl y «−» baja, Ctrl y 0 vuelve a 15px. En el tope, la tecla no hace nada. No se guarda al cerrar.
+**Hoja de impresión.** `.print-sheet` deja de copiar solo `numberHeadings` de la barra. Recibe clases y estilos propios: color de encabezados, numeración PDF, ocultar casillas, ocultar bloques, tamaño en pt, familia del tema.
 
-Las teclas cubren el «+» y el «−» del teclado numérico y, en un teclado español, Ctrl+Shift en la tecla del «+». El listener va en la ventana, en captura, con `preventDefault`, también si el foco está en el panel de temas. `zoomHotkeysEnabled` ya nace en false; no hace falta tocarlo. Si aun así el WebView cambiara el zoom de toda la ventana, ese `preventDefault` es el que lo corta.
+**Color.** Fondo `#fff` y texto `#1c1c1c` se quedan. `h1`–`h6` y sus `::before` de numeración usan el color elegido. El selector de color del diálogo reutiliza el patrón del panel Theme (`parseColor`, campo hex y `input type="color"`).
 
-El tamaño se aplica al scroller de CodeMirror (hoy fijo a 15px en `app.css`) y a la preview de pantalla. Los títulos en `em` crecen con él. La barra, el pie y la hoja de impresión se quedan en 15px. Después de cada cambio se llama a `requestMeasure()` para que el cursor y el scroll del editor no se queden con la medida anterior.
+**Numeración.** La clase `numbered` de la hoja de impresión depende del interruptor del diálogo PDF. El CSS de contadores que ya existe en `.preview.numbered` sigue valiendo.
 
-Hecho cuando Ctrl y «+» agrandan solo el texto de los dos paneles, Ctrl y «−» lo reducen, Ctrl y 0 lo devuelve a 15px, y un PDF exportado a mitad de zoom sale al tamaño normal.
+**Fuente y tamaño.** La familia sale del tema activo (`fontFamily` si es propio; si no, Segoe UI). El cuerpo usa el tamaño del diálogo, 12 pt por defecto. Títulos y código siguen en `em`, así que crecen con ese cuerpo.
 
-## 6. Alt+↑ y Alt+↓ mueven líneas
+**Casillas y código.** Una clase oculta `.task-list-item-checkbox` en la hoja de impresión y deja el texto del `li`. Otra oculta `pre` y deja `code` en línea.
 
-El atajo vive en el keymap del editor, en `src/lib/editor.ts`. Solo actúa con el foco en el editor.
+**Margen base.** `@page` pasa de 16 mm fijos a los mm guardados. El extra por encabezado o pie llega en la fase 3.
 
-La selección se extiende a líneas enteras. Si el cursor está al principio de una línea y la selección viene de más arriba, esa línea de abajo no entra en el movimiento. Sin selección, se mueve la línea del cursor. Esas líneas se intercambian con la de encima o la de abajo, y el cursor se queda dentro del bloque movido. Una sola transacción, para que deshacer deshaga el salto entero. En la primera línea, Alt+↑ no hace nada. En la última, Alt+↓ no hace nada.
+**Aplicar al imprimir.** Tras rellenar la hoja con el HTML actual, se aplican esas clases y variables y entonces se llama a `window.print()`.
 
-La cuenta del rango (qué líneas entran y con cuál se cambian) queda en una función pura, con un chequeo de desarrollo: una selección a caballo de dos líneas y el caso del cursor justo al principio de la línea siguiente.
+**Hecho cuando:** un PDF por defecto sale en blanco, texto y títulos `#1c1c1c`, 12 pt, margen 20 mm, sin números de título; cambiar el color de títulos se ve en el papel; numerar títulos en el diálogo numera el PDF aunque la barra lo tenga apagado, y al revés; ocultar casillas deja el texto; ocultar código quita los bloques; un tema con fuente propia imprime con esa familia; el zoom de pantalla no cambia el PDF.
 
-Hecho cuando Alt+↑ y Alt+↓ saltan la línea o el bloque seleccionado, deshacer lo devuelve, y en los bordes del documento la nota no cambia.
+---
+
+## Fase 3. Encabezado, pie, número y primera página
+
+Objetivo: el margen de cada hoja lleva el encabezado, el pie y el número según el diálogo, y el aviso del sistema queda visible.
+
+**Textos.** Al imprimir se resuelve el encabezado: vacío; el nombre del campo del diálogo; el primer `h1`–`h6` de la hoja ya renderizada; o el texto libre. El pie es el texto libre. Esos textos se escapan para meterlos en `content` de CSS.
+
+**Hoja `@page` dinámica.** Un `<style>` de impresión se reescribe en cada exportación: tamaño A4, margen en mm, margen vertical extra si hay encabezado o pie, y las cajas `@top-left` / `@top-center` / `@top-right` / `@bottom-left` / `@bottom-center` / `@bottom-right`. El texto de encabezado o pie va al centro de su margen. El número va a la posición elegida. Si coinciden, el número se queda en el lado y el texto pasa al centro.
+
+**Formato del número.** `counter(page)`; `counter(page) " / " counter(pages)`; o la palabra del idioma más `counter(page)` (`Page 1`, `Página 1`, `Page 1`).
+
+**Primera página.** `@page :first` vacía encabezado y pie si ese interruptor está activo. El número de la primera página se pinta o se omite según su propio interruptor. El cuerpo de la nota sigue empezando en esa hoja.
+
+**Aviso.** En el diálogo, el texto que pide dejar los márgenes del sistema y apagar sus encabezados, en los tres idiomas.
+
+**Chequeo de desarrollo.** Resolución del encabezado (vacío, nombre, primer `##`, texto libre, nota sin títulos); hueco del número cuando choca con el centro; margen extra si hay encabezado o pie; cadena del número en `en`, `es` y `fr`.
+
+**Hecho cuando:** un PDF con encabezado por nombre, pie libre y número `Página 1` abajo a la derecha muestra esas tres cosas en cada hoja; el nombre corregido en el diálogo es el que sale; la primera página puede ir sin encabezado y pie, y el número de esa hoja se puede apagar aparte; un margen de 20 mm con encabezado no pisa el texto; el aviso se ve antes de imprimir; Cancelar no deja restos de `@page` de un borrador descartado.
+
+Cuando pidas implementar, se empieza por la fase 1.
 
 Siguen fuera: imágenes y enlaces a archivos locales, explorador, pestañas, autoguardado, búsqueda, wikilinks, Mermaid y el binario de Linux en esta máquina.
