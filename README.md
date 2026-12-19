@@ -19,3 +19,10 @@ This template should help get you started developing with Tauri, SvelteKit and T
 # For Android development, run:
   yarn tauri android dev
 ```
+
+```bash
+cd src-tauri
+cargo clean -p latebra --release
+cd ..
+yarn tauri build
+```

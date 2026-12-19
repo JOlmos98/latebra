@@ -10,10 +10,9 @@ const slotOpen = "\uE000";
 const slotClose = "\uE001";
 
 /** The only raw HTML the task-list plugin is allowed to emit. */
-const disabledCheckbox =
-  '<input class="task-list-item-checkbox" disabled="" type="checkbox">';
-const disabledCheckedCheckbox =
-  '<input class="task-list-item-checkbox" checked="" disabled="" type="checkbox">';
+const taskCheckbox = '<input class="task-list-item-checkbox"type="checkbox">';
+const taskCheckedCheckbox =
+  '<input class="task-list-item-checkbox" checked=""type="checkbox">';
 
 /**
 Highlight a fenced block when highlight.js knows the language.
@@ -411,7 +410,7 @@ const markdown = new MarkdownIt({
   highlight: highlightCode,
 });
 
-markdown.use(taskLists, { enabled: false });
+markdown.use(taskLists, { enabled: true });
 markdown.block.ruler.after("fence", "math_block", mathBlock);
 markdown.inline.ruler.after("backticks", "math_inline", mathInline);
 preserveBlankLines(markdown);
@@ -436,7 +435,7 @@ markdown.renderer.rules.blank_line = (tokens, index, _options, _env, self) => {
 
 markdown.renderer.rules.html_inline = (tokens, index) => {
   const content = tokens[index].content;
-  if (content === disabledCheckbox || content === disabledCheckedCheckbox) {
+  if (content === taskCheckbox || content === taskCheckedCheckbox) {
     return content;
   }
   return escapeHtml(content);
@@ -444,7 +443,7 @@ markdown.renderer.rules.html_inline = (tokens, index) => {
 
 let sanitizeHooksReady = false;
 
-/** Drop images that are not https, and inputs that are not a disabled checkbox. */
+/** Drop images that are not https, and inputs that are not a task-list checkbox. */
 function installSanitizeHooks(): void {
   if (sanitizeHooksReady) {
     return;
@@ -466,12 +465,37 @@ function installSanitizeHooks(): void {
 
     if (tag === "input") {
       const type = (node.getAttribute("type") ?? "").toLowerCase();
-      const disabled = node.hasAttribute("disabled");
-      if (type !== "checkbox" || !disabled) {
+      const taskBox = node.classList.contains("task-list-item-checkbox");
+      if (type !== "checkbox" || !taskBox) {
         node.remove();
       }
     }
   });
+}
+
+/**
+Flip `[ ]` and `[x]` or `[X]` on a 1-based source line.
+Null when that line is not a task item.
+*/
+export function toggleTaskLine(source: string, line: number): string | null {
+  const lines = source.split("\n");
+  const index = line - 1;
+  if (index < 0 || index >= lines.length) {
+    return null;
+  }
+
+  const current = lines[index];
+  const match = /^(\s*(?:[-+*]|\d+[.)])\s+)\[([ xX])\](.*)$/.exec(current);
+  if (!match) {
+    return null;
+  }
+
+  let nextMark = "x";
+  if (match[2] !== " ") {
+    nextMark = " ";
+  }
+  lines[index] = `${match[1]}[${nextMark}]${match[3]}`;
+  return lines.join("\n");
 }
 
 /** Turn Markdown into sanitized HTML for the preview pane. */
@@ -481,7 +505,7 @@ export function renderPreview(source: string): string {
   const html = markdown.render(source, env);
   const clean = DOMPurify.sanitize(html, {
     ADD_TAGS: ["input"],
-    ADD_ATTR: ["disabled", "checked", "type"],
+    ADD_ATTR: ["checked", "type", "class"],
   });
   const slots = formulaSlots(env);
   if (!slots) {
@@ -547,7 +571,29 @@ function assertBlankCount(source: string, expected: number, label: string): void
   }
 }
 
+/** Fail at startup in dev if a preview click would toggle the wrong task line. */
+function checkTaskToggle(): void {
+  assertToggle("- [ ] open", 1, "- [x] open", "an open task closes");
+  assertToggle("- [x] done", 1, "- [ ] done", "a closed task opens");
+  assertToggle("- [X] done", 1, "- [ ] done", "an uppercase mark opens");
+  assertToggle("- [ ] parent\n  - [ ] child", 2, "- [ ] parent\n  - [x] child", "a nested task");
+  assertToggle("- plain item", 1, null, "a line that is not a task");
+
+  const html = renderPreview("- [ ] open\n- [x] done");
+  if (!html.includes("task-list-item-checkbox") || html.includes("disabled")) {
+    throw new Error("task toggle failed: preview checkboxes should be clickable");
+  }
+}
+
+function assertToggle(source: string, line: number, expected: string | null, label: string): void {
+  const next = toggleTaskLine(source, line);
+  if (next !== expected) {
+    throw new Error(`task toggle failed: ${label}`);
+  }
+}
+
 if (import.meta.env.DEV && typeof window !== "undefined") {
   checkBlankLines();
   checkMath();
+  checkTaskToggle();
 }

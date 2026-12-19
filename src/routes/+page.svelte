@@ -6,8 +6,17 @@
   import { mountEditor, replaceDocument, sampleNote } from "$lib/editor";
   import { nextFontPercent } from "$lib/font-zoom";
   import { askUnsaved, inApp, openNote, saveNoteAs, writeNote } from "$lib/files";
+  import {
+    applyNativeLanguage,
+    languageChoices,
+    readLanguage,
+    saveLanguage,
+    t,
+    type Lang,
+    type MessageKey,
+  } from "$lib/i18n";
   import { version } from "../../package.json";
-  import { renderPreview } from "$lib/preview";
+  import { renderPreview, toggleTaskLine } from "$lib/preview";
   import { lineForScrollTop, measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
   import {
     type ColorKey,
@@ -116,6 +125,44 @@
 
   /** File menu. Starts closed. The File button opens and closes it. */
   let fileOpen = $state(false);
+
+  /** UI language. Saved choice, or the system language on the first visit. */
+  let lang = $state<Lang>(readLanguage());
+
+  /** Language panel. The language button opens and closes it. */
+  let langOpen = $state(false);
+
+  /** Built-in Light and Dark follow the UI language. Other names stay as stored. */
+  function themeLabel(name: string): string {
+    if (name === lightName) {
+      return t(lang, "themeLight");
+    }
+    if (name === darkName) {
+      return t(lang, "themeDark");
+    }
+    return name;
+  }
+
+  /** Color row label in the theme panel. */
+  function colorLabel(key: ColorKey): string {
+    const keys: Record<ColorKey, MessageKey> = {
+      bg: "colorApp",
+      editor: "colorEditor",
+      preview: "colorPreview",
+      text: "colorText",
+      muted: "colorMuted",
+      accent: "colorAccent",
+      border: "colorBorder",
+    };
+    return t(lang, keys[key]);
+  }
+
+  /** Switch the chrome language and remember it. */
+  function chooseLanguage(next: Lang) {
+    lang = next;
+    saveLanguage(next);
+    langOpen = false;
+  }
 
   /** Text in a color field before it is accepted. Absent means show the saved hex. */
   let colorDrafts = $state<Partial<Record<ColorKey, string>>>({});
@@ -292,14 +339,14 @@
   /** File name for the save question, or Untitled when the note has no path. */
   function noteName(path: string | null): string {
     if (!path) {
-      return "Untitled";
+      return t(lang, "untitled");
     }
     const parts = path.split(/[/\\]/);
     const name = parts[parts.length - 1];
     if (name) {
       return name;
     }
-    return "Untitled";
+    return t(lang, "untitled");
   }
 
   /** Name offered by Save As. A new note starts as untitled.md. */
@@ -445,8 +492,8 @@
     }
   }
 
-  /** Button label. Copied! for a second after the Markdown is on the clipboard. */
-  let copyLabel = $state("Copy");
+  /** True for a second after the Markdown is on the clipboard. */
+  let copied = $state(false);
 
   /** Drops a pending Copied! so a second copy keeps the label for a full second. */
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -455,17 +502,17 @@
   function copyMarkdown() {
     navigator.clipboard.writeText(note.text).then(
       () => {
-        copyLabel = "Copied!";
+        copied = true;
         if (copyTimer !== undefined) {
           clearTimeout(copyTimer);
         }
         copyTimer = setTimeout(() => {
-          copyLabel = "Copy";
+          copied = false;
           copyTimer = undefined;
         }, 1000);
       },
       () => {
-        copyLabel = "Copy";
+        copied = false;
       },
     );
   }
@@ -592,6 +639,11 @@
   });
 
   $effect(() => {
+    document.documentElement.lang = lang;
+    applyNativeLanguage(lang);
+  });
+
+  $effect(() => {
     if (!inApp()) {
       return;
     }
@@ -619,7 +671,7 @@
   });
 
   $effect(() => {
-    if (!themeOpen && !fileOpen) {
+    if (!themeOpen && !fileOpen && !langOpen) {
       return;
     }
     const close = (event: MouseEvent) => {
@@ -639,6 +691,12 @@
           fileOpen = false;
         }
       }
+      if (langOpen) {
+        const panel = document.querySelector(".lang-panel");
+        if (!panel?.contains(target)) {
+          langOpen = false;
+        }
+      }
     };
     window.addEventListener("click", close);
     return () => {
@@ -646,9 +704,9 @@
     };
   });
 
-  /** Escape closes File and Theme. */
+  /** Escape closes File, Theme, and Language. */
   $effect(() => {
-    if (!themeOpen && !fileOpen) {
+    if (!themeOpen && !fileOpen && !langOpen) {
       return;
     }
     const close = (event: KeyboardEvent) => {
@@ -657,6 +715,7 @@
       }
       fileOpen = false;
       themeOpen = false;
+      langOpen = false;
     };
     window.addEventListener("keydown", close);
     return () => {
@@ -839,8 +898,48 @@
     };
   });
 
+  /** Flip the Markdown task for a preview checkbox. The preview redraws at once. */
+  function togglePreviewTask(event: MouseEvent): boolean {
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      return false;
+    }
+    const box = target.closest(".task-list-item-checkbox");
+    if (!box) {
+      return false;
+    }
+    event.preventDefault();
+
+    const item = box.closest("li");
+    const lineText = item?.getAttribute("data-line") ?? "";
+    const line = Number(lineText);
+    if (!Number.isInteger(line) || line < 1) {
+      return true;
+    }
+
+    const view = editorView;
+    if (!view) {
+      return true;
+    }
+    const next = toggleTaskLine(view.state.doc.toString(), line);
+    if (next === null) {
+      return true;
+    }
+
+    const lineAt = view.state.doc.line(line);
+    const insert = next.split("\n")[line - 1] ?? lineAt.text;
+    view.dispatch({
+      changes: { from: lineAt.from, to: lineAt.to, insert },
+    });
+    previewHtml = renderPreview(view.state.doc.toString());
+    return true;
+  }
+
   /** Open http(s) links outside the window. Anything else stays in the preview. */
   function openPreviewLink(event: MouseEvent) {
+    if (event.type === "click" && togglePreviewTask(event)) {
+      return;
+    }
     const target = event.target;
     if (!(target instanceof Element)) {
       return;
@@ -862,7 +961,7 @@
     });
   }
 
-  /** Catch link clicks inside the rendered note, including Enter on a focused link. */
+  /** Catch task and link clicks inside the rendered note, including Enter on a focused link. */
   function previewLinks(node: HTMLElement) {
     node.addEventListener("click", openPreviewLink);
     node.addEventListener("auxclick", openPreviewLink);
@@ -895,10 +994,11 @@
         onclick={(event) => {
           event.stopPropagation();
           themeOpen = false;
+          langOpen = false;
           fileOpen = !fileOpen;
         }}
       >
-        File
+        {t(lang, "file")}
       </button>
     </div>
     <div class="toolbar-group toolbar-modes">
@@ -907,29 +1007,42 @@
         aria-pressed={mode === "editor"}
         onclick={() => chooseMode("editor")}
       >
-        Editor
+        {t(lang, "editor")}
       </button>
       <button
         type="button"
         aria-pressed={mode === "preview"}
         onclick={() => chooseMode("preview")}
       >
-        Preview
+        {t(lang, "preview")}
       </button>
       <button
         type="button"
         aria-pressed={mode === "split"}
         onclick={() => chooseMode("split")}
       >
-        Split
+        {t(lang, "split")}
       </button>
     </div>
     <div class="toolbar-group">
       <button type="button" aria-pressed={syncScroll} onclick={toggleSyncScroll}>
-        Sync scroll
+        {t(lang, "syncScroll")}
       </button>
       <button type="button" aria-pressed={numberHeadings} onclick={toggleNumberHeadings}>
-        Number headings
+        {t(lang, "numberHeadings")}
+      </button>
+      <button
+        type="button"
+        aria-expanded={langOpen}
+        aria-haspopup="true"
+        onclick={(event) => {
+          event.stopPropagation();
+          fileOpen = false;
+          themeOpen = false;
+          langOpen = !langOpen;
+        }}
+      >
+        {languageChoices.find((choice) => choice.id === lang)?.label}
       </button>
       <button
         type="button"
@@ -937,15 +1050,16 @@
         onclick={(event) => {
           event.stopPropagation();
           fileOpen = false;
+          langOpen = false;
           themeOpen = !themeOpen;
         }}
       >
-        {activeTheme}
+        {themeLabel(activeTheme)}
       </button>
     </div>
     </div>
     {#if fileOpen}
-      <div class="file-panel" aria-label="File">
+      <div class="file-panel" aria-label={t(lang, "file")}>
         <button
           type="button"
           onclick={() => {
@@ -953,7 +1067,7 @@
             void newNote();
           }}
         >
-          New
+          {t(lang, "new")}
         </button>
         <button
           type="button"
@@ -962,7 +1076,7 @@
             void openFile();
           }}
         >
-          Open
+          {t(lang, "open")}
         </button>
         <button
           type="button"
@@ -971,7 +1085,7 @@
             void saveCurrent();
           }}
         >
-          Save
+          {t(lang, "save")}
         </button>
         <button
           type="button"
@@ -980,7 +1094,7 @@
             void saveAsCurrent();
           }}
         >
-          Save As
+          {t(lang, "saveAs")}
         </button>
         <button
           type="button"
@@ -989,7 +1103,7 @@
             copyMarkdown();
           }}
         >
-          {copyLabel}
+          {copied ? t(lang, "copied") : t(lang, "copy")}
         </button>
         <button
           type="button"
@@ -998,7 +1112,7 @@
             exportPdf();
           }}
         >
-          Export PDF
+          {t(lang, "exportPdf")}
         </button>
         <button
           type="button"
@@ -1007,12 +1121,25 @@
             void resetNote();
           }}
         >
-          Reset
+          {t(lang, "reset")}
         </button>
       </div>
     {/if}
+    {#if langOpen}
+      <div class="lang-panel" aria-label={t(lang, "language")}>
+        {#each languageChoices as choice (choice.id)}
+          <button
+            type="button"
+            aria-pressed={lang === choice.id}
+            onclick={() => chooseLanguage(choice.id)}
+          >
+            {choice.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
     {#if themeOpen}
-      <div class="theme-panel" aria-label="Theme">
+      <div class="theme-panel" aria-label={t(lang, "theme")}>
         <div class="theme-list">
           {#each themeNames as name (name)}
             <button
@@ -1020,19 +1147,19 @@
               aria-pressed={activeTheme === name}
               onclick={() => chooseTheme(name)}
             >
-              {name}
+              {themeLabel(name)}
             </button>
           {/each}
         </div>
         <div class="theme-actions">
-          <button type="button" onclick={createTheme}>New</button>
+          <button type="button" onclick={createTheme}>{t(lang, "new")}</button>
           {#if currentCustom}
-            <button type="button" onclick={() => deleteTheme(currentCustom.name)}>Delete</button>
+            <button type="button" onclick={() => deleteTheme(currentCustom.name)}>{t(lang, "delete")}</button>
           {/if}
         </div>
         {#if currentCustom}
           <label class="theme-field">
-            Name
+            {t(lang, "name")}
             <input
               type="text"
               value={nameDraft ?? currentCustom.name}
@@ -1042,7 +1169,7 @@
           </label>
           {#each colorFields as field (field.key)}
             <label class="theme-color">
-              <span>{field.label}</span>
+              <span>{colorLabel(field.key)}</span>
               <input
                 type="color"
                 value={currentCustom[field.key].toLowerCase()}
@@ -1060,7 +1187,7 @@
             </label>
           {/each}
           <label class="theme-field">
-            Font
+            {t(lang, "font")}
             <input
               type="text"
               spellcheck="false"
@@ -1080,7 +1207,7 @@
       class:is-hidden={mode === "preview"}
       class:is-split={mode === "split"}
       style:flex-basis={mode === "split" ? `${editorShare * 100}%` : undefined}
-      aria-label="Editor"
+      aria-label={t(lang, "editor")}
     >
       <div class="editor-host" bind:this={editorHost}></div>
     </section>
@@ -1088,7 +1215,7 @@
       <div
         class="split-bar"
         role="slider"
-        aria-label="Editor width"
+        aria-label={t(lang, "editorWidth")}
         aria-orientation="horizontal"
         aria-valuemin={20}
         aria-valuemax={80}
@@ -1099,7 +1226,7 @@
       ></div>
     {/if}
     {#if mode !== "editor"}
-      <section class="pane preview-pane" aria-label="Preview" bind:this={previewPane}>
+      <section class="pane preview-pane" aria-label={t(lang, "preview")} bind:this={previewPane}>
         <div class="preview" class:numbered={numberHeadings} use:previewLinks bind:this={previewNode}>
           {@html previewHtml}
         </div>
@@ -1108,7 +1235,7 @@
   </main>
 
   <footer class="status">
-    <span class="status-note">{noteName(note.path)} · {note.dirty ? "Unsaved" : "Saved"} · UTF-8</span>
+    <span class="status-note">{noteName(note.path)} · {note.dirty ? t(lang, "unsaved") : t(lang, "saved")} · UTF-8</span>
     <span class="status-version">{version}</span>
   </footer>
 </div>

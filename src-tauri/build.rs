@@ -8,6 +8,7 @@ fn main() {
                 "ask_unsaved",
                 "load_themes",
                 "save_themes",
+                "set_language",
             ]),
         ),
     )

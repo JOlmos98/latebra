@@ -134,7 +134,8 @@ body {
 }
 
 .file-panel,
-.theme-panel {
+.theme-panel,
+.lang-panel {
   position: absolute;
   z-index: 3;
   top: 100%;
@@ -164,6 +165,15 @@ body {
   width: 280px;
 }
 
+.lang-panel {
+  right: 120px;
+  min-width: 140px;
+}
+
+.lang-panel button {
+  text-align: left;
+}
+
 .theme-list {
   display: flex;
   flex-direction: column;
@@ -182,14 +192,14 @@ body {
 .theme-field,
 .theme-color {
   display: grid;
-  grid-template-columns: 72px 1fr;
+  grid-template-columns: 88px 1fr;
   gap: 8px;
   align-items: center;
   font-size: 13px;
 }
 
 .theme-color {
-  grid-template-columns: 72px 28px 1fr;
+  grid-template-columns: 88px 28px 1fr;
 }
 
 .theme-panel input[type="text"] {
@@ -313,8 +323,16 @@ body {
   border-left-color: var(--text);
 }
 
-.app .cm-selectionBackground {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+/* CodeMirror's focused rule is a pale lavender and beats a short selector. */
+.app .cm-editor .cm-selectionBackground,
+.app .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 34%, var(--editor-bg, var(--panel)));
+}
+
+.app .cm-editor .cm-content ::selection,
+.app .cm-editor .cm-line::selection,
+.app .cm-editor .cm-line ::selection {
+  background-color: color-mix(in srgb, var(--accent) 34%, var(--editor-bg, var(--panel)));
 }
 
 .app .cm-heading {
@@ -490,7 +508,7 @@ body {
 .preview .task-list-item-checkbox {
   margin-right: 8px;
   accent-color: var(--accent);
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .preview code {

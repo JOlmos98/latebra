@@ -13,6 +13,7 @@
     "allow-save-note-as",
     "allow-ask-unsaved",
     "allow-load-themes",
-    "allow-save-themes"
+    "allow-save-themes",
+    "allow-set-language"
   ]
 }

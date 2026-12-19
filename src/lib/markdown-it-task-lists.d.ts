@@ -2,7 +2,7 @@ declare module "markdown-it-task-lists" {
   import type MarkdownIt from "markdown-it";
 
   type TaskListOptions = {
-    /** When false, the checkboxes are disabled and do not edit the note. */
+    /** When true, the checkboxes can be clicked. */
     enabled?: boolean;
   };
 
