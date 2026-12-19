@@ -37,6 +37,26 @@
   --code-comment: #9a9a92;
 }
 
+[data-theme="latebra"] {
+  color-scheme: dark;
+  --bg: #454037;
+  --text: #ac9f87;
+  --text-muted: #8d826f;
+  --border: #6e6a60;
+  --accent: #c9bba3;
+  --panel: #4a453b;
+  --editor-bg: #4a453b;
+  --preview-bg: #4f4a3f;
+  --bar: #4f4a3f;
+  --button: #4f4a3f;
+  --button-text: #ac9f87;
+  --button-active: #c9bba3;
+  --button-active-text: #454037;
+  --code-keyword: #c9bba3;
+  --code-string: #c4b59a;
+  --code-comment: #8d826f;
+}
+
 [data-theme="custom"] {
   --bar: color-mix(in srgb, var(--bg) 86%, var(--text));
   --button: var(--editor-bg);
@@ -105,7 +125,7 @@ body {
   flex: none;
 }
 
-/* Free space splits in half, so the modes sit between Reset and Sync scroll. */
+/* Free space splits in half, so the modes sit between File and Sync scroll. */
 .toolbar-modes {
   margin-inline: auto;
   padding: 0 12px;
@@ -113,15 +133,14 @@ body {
   border-right: 1px solid var(--border);
 }
 
+.file-panel,
 .theme-panel {
   position: absolute;
   z-index: 3;
   top: 100%;
-  right: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 280px;
   max-height: min(70vh, 520px);
   overflow: auto;
   padding: 12px;
@@ -129,6 +148,20 @@ body {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+
+.file-panel {
+  left: 12px;
+  min-width: 140px;
+}
+
+.file-panel button {
+  text-align: left;
+}
+
+.theme-panel {
+  right: 12px;
+  width: 280px;
 }
 
 .theme-list {
@@ -432,6 +465,7 @@ body {
 }
 
 [data-theme="dark"] .preview .math-error,
+[data-theme="latebra"] .preview .math-error,
 [style*="color-scheme:dark"] .preview .math-error {
   color: #ffb4ab;
 }
@@ -537,12 +571,44 @@ button {
   border-radius: 6px;
   padding: 6px 12px;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+button:hover {
+  background: color-mix(in srgb, var(--button) 82%, var(--text));
+  border-color: color-mix(in srgb, var(--border) 70%, var(--text));
+}
+
+button:active {
+  background: color-mix(in srgb, var(--button) 70%, var(--text));
+  border-color: color-mix(in srgb, var(--border) 55%, var(--text));
 }
 
 button[aria-pressed="true"] {
   background: var(--button-active);
   color: var(--button-active-text);
   border-color: var(--button-active);
+}
+
+button[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--button-active) 82%, var(--button-active-text));
+  border-color: color-mix(in srgb, var(--button-active) 70%, var(--button-active-text));
+}
+
+button[aria-pressed="true"]:active {
+  background: color-mix(in srgb, var(--button-active) 70%, var(--button-active-text));
+  border-color: color-mix(in srgb, var(--button-active) 55%, var(--button-active-text));
+}
+
+button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
 }
 
 .print-sheet {

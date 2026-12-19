@@ -3,6 +3,7 @@ import { inApp } from "$lib/files";
 
 export const lightName = "Light";
 export const darkName = "Dark";
+export const latebraName = "Latebra";
 
 export type ThemeColors = {
   bg: string;
@@ -81,24 +82,30 @@ export function systemThemeName(): string {
   return lightName;
 }
 
-/** True for Light and Dark, which are not stored in the file. */
+/** True for Light, Dark, and Latebra, which are not stored in the file. */
 export function isBuiltIn(name: string): boolean {
-  return name === lightName || name === darkName;
+  return name === lightName || name === darkName || name === latebraName;
 }
 
 /** data-theme value. A custom name uses the custom rules. */
-export function themeKind(active: string): "light" | "dark" | "custom" {
+export function themeKind(active: string): "light" | "dark" | "latebra" | "custom" {
   if (active === darkName) {
     return "dark";
   }
   if (active === lightName) {
     return "light";
   }
+  if (active === latebraName) {
+    return "latebra";
+  }
   return "custom";
 }
 
 /** The saved name, or the system theme when that name is gone. */
 export function resolvedActive(file: ThemesFile): string {
+  if (file.active === "Eye Care") {
+    return latebraName;
+  }
   if (isBuiltIn(file.active)) {
     return file.active;
   }
@@ -131,7 +138,7 @@ export function fontFamily(name: string): string {
   return `"${clean}", "Segoe UI", sans-serif`;
 }
 
-/** Inline variables for a custom theme. Empty when Light or Dark is active. */
+/** Inline variables for a custom theme. Empty when a built-in theme is active. */
 export function customStyle(theme: CustomTheme | null): string | undefined {
   if (!theme) {
     return undefined;

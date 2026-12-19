@@ -17,6 +17,7 @@
     customStyle,
     darkName,
     isBuiltIn,
+    latebraName,
     lightName,
     loadThemes,
     nextThemeName,
@@ -88,7 +89,7 @@
     }
   }
 
-  /** Active theme name. Light and Dark are built in. Anything else is custom. */
+  /** Active theme name. Light, Dark, and Latebra are built in. Anything else is custom. */
   let activeTheme = $state(systemThemeName());
 
   /** Custom themes from themes.json. Empty until the file is read. */
@@ -106,11 +107,15 @@
   let themeNames = $derived([
     lightName,
     darkName,
+    latebraName,
     ...customThemes.map((theme) => theme.name),
   ]);
 
   /** Theme panel. The button opens and closes it. */
   let themeOpen = $state(false);
+
+  /** File menu. Starts closed. The File button opens and closes it. */
+  let fileOpen = $state(false);
 
   /** Text in a color field before it is accepted. Absent means show the saved hex. */
   let colorDrafts = $state<Partial<Record<ColorKey, string>>>({});
@@ -178,7 +183,7 @@
     persistThemes();
   }
 
-  /** Keep a typed name when it is free and not Light or Dark. */
+  /** Keep a typed name when it is free and not a built-in theme. */
   function leaveName(from: string) {
     const next = (nameDraft ?? from).trim();
     nameDraft = null;
@@ -614,7 +619,7 @@
   });
 
   $effect(() => {
-    if (!themeOpen) {
+    if (!themeOpen && !fileOpen) {
       return;
     }
     const close = (event: MouseEvent) => {
@@ -622,15 +627,40 @@
       if (!(target instanceof Node)) {
         return;
       }
-      const panel = document.querySelector(".theme-panel");
-      if (panel?.contains(target)) {
-        return;
+      if (themeOpen) {
+        const panel = document.querySelector(".theme-panel");
+        if (!panel?.contains(target)) {
+          themeOpen = false;
+        }
       }
-      themeOpen = false;
+      if (fileOpen) {
+        const panel = document.querySelector(".file-panel");
+        if (!panel?.contains(target)) {
+          fileOpen = false;
+        }
+      }
     };
     window.addEventListener("click", close);
     return () => {
       window.removeEventListener("click", close);
+    };
+  });
+
+  /** Escape closes File and Theme. */
+  $effect(() => {
+    if (!themeOpen && !fileOpen) {
+      return;
+    }
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      fileOpen = false;
+      themeOpen = false;
+    };
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("keydown", close);
     };
   });
 
@@ -858,13 +888,18 @@
   <header class="toolbar">
     <div class="toolbar-scroll">
     <div class="toolbar-group">
-      <button type="button" onclick={() => void newNote()}>New</button>
-      <button type="button" onclick={() => void openFile()}>Open</button>
-      <button type="button" onclick={() => void saveCurrent()}>Save</button>
-      <button type="button" onclick={() => void saveAsCurrent()}>Save As</button>
-      <button type="button" onclick={copyMarkdown}>{copyLabel}</button>
-      <button type="button" onclick={exportPdf}>Export PDF</button>
-      <button type="button" onclick={() => void resetNote()}>Reset</button>
+      <button
+        type="button"
+        aria-expanded={fileOpen}
+        aria-haspopup="true"
+        onclick={(event) => {
+          event.stopPropagation();
+          themeOpen = false;
+          fileOpen = !fileOpen;
+        }}
+      >
+        File
+      </button>
     </div>
     <div class="toolbar-group toolbar-modes">
       <button
@@ -901,6 +936,7 @@
         aria-expanded={themeOpen}
         onclick={(event) => {
           event.stopPropagation();
+          fileOpen = false;
           themeOpen = !themeOpen;
         }}
       >
@@ -908,6 +944,73 @@
       </button>
     </div>
     </div>
+    {#if fileOpen}
+      <div class="file-panel" aria-label="File">
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            void newNote();
+          }}
+        >
+          New
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            void openFile();
+          }}
+        >
+          Open
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            void saveCurrent();
+          }}
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            void saveAsCurrent();
+          }}
+        >
+          Save As
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            copyMarkdown();
+          }}
+        >
+          {copyLabel}
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            exportPdf();
+          }}
+        >
+          Export PDF
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            void resetNote();
+          }}
+        >
+          Reset
+        </button>
+      </div>
+    {/if}
     {#if themeOpen}
       <div class="theme-panel" aria-label="Theme">
         <div class="theme-list">
