@@ -10,6 +10,7 @@ fn main() {
                 "save_themes",
                 "load_pdf",
                 "save_pdf",
+                "print_note",
                 "set_language",
             ]),
         ),

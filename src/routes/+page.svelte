@@ -21,6 +21,7 @@
     type PageNumberFormat,
     type PageNumberPlace,
     type PdfFile,
+    type Watermark,
     clampFontPt,
     clampMargin,
     defaultPdf,
@@ -29,6 +30,7 @@
     loadPdf,
     printBody,
     printPage,
+    printNote,
     printPageCss,
     resolveHeader,
     savePdf,
@@ -827,7 +829,7 @@
       sheet.innerHTML = html;
       applyPrintBody(sheet, file, docName);
     }
-    window.print();
+    printNote().catch(() => {});
   }
 
   /** Open the PDF dialog from the saved options and the current note name. */
@@ -1602,6 +1604,20 @@
             }}
           />
           <span>{t(lang, "hideCodeBlocks")}</span>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "watermark")}</span>
+          <select
+            value={pdfDraft.watermark}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, watermark: event.currentTarget.value as Watermark };
+            }}
+          >
+            <option value="normal">{t(lang, "watermarkNormal")}</option>
+            <option value="faint">{t(lang, "watermarkFaint")}</option>
+            <option value="hidden">{t(lang, "watermarkHidden")}</option>
+          </select>
         </label>
 
         <p class="pdf-notice">{t(lang, "printNotice")}</p>

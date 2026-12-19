@@ -16,6 +16,7 @@
     "allow-save-themes",
     "allow-load-pdf",
     "allow-save-pdf",
+    "allow-print-note",
     "allow-set-language"
   ]
 }

@@ -15,6 +15,8 @@ export type PageNumberPlace =
 
 export type PageNumberFormat = "plain" | "total" | "word";
 
+export type Watermark = "normal" | "faint" | "hidden";
+
 export type PdfFile = {
   headingColor: string;
   numberHeadings: boolean;
@@ -30,6 +32,7 @@ export type PdfFile = {
   fontPt: number;
   hideCheckboxes: boolean;
   hideCodeBlocks: boolean;
+  watermark: Watermark;
 };
 
 export const defaultPdf: PdfFile = {
@@ -47,6 +50,7 @@ export const defaultPdf: PdfFile = {
   fontPt: 12,
   hideCheckboxes: false,
   hideCodeBlocks: false,
+  watermark: "normal",
 };
 
 const headerSources: HeaderSource[] = ["none", "name", "heading", "custom"];
@@ -59,6 +63,7 @@ const pageNumberPlaces: PageNumberPlace[] = [
   "bottom-right",
 ];
 const pageNumberFormats: PageNumberFormat[] = ["plain", "total", "word"];
+const watermarks: Watermark[] = ["normal", "faint", "hidden"];
 
 /** Keep a margin inside 10–30 mm. Anything else stays at the last valid value. */
 export function clampMargin(value: number, lastValid: number): number {
@@ -104,6 +109,10 @@ function isPageNumberFormat(value: string): value is PageNumberFormat {
   return pageNumberFormats.includes(value as PageNumberFormat);
 }
 
+function isWatermark(value: string): value is Watermark {
+  return watermarks.includes(value as Watermark);
+}
+
 /** Fill missing or broken fields from the defaults. */
 export function normalizePdf(raw: Partial<PdfFile> | null | undefined): PdfFile {
   const source = raw ?? {};
@@ -117,6 +126,7 @@ export function normalizePdf(raw: Partial<PdfFile> | null | undefined): PdfFile 
   const pageNumberFormat = isPageNumberFormat(source.pageNumberFormat ?? "")
     ? source.pageNumberFormat
     : defaultPdf.pageNumberFormat;
+  const watermark = isWatermark(source.watermark ?? "") ? source.watermark : defaultPdf.watermark;
 
   return {
     headingColor,
@@ -134,7 +144,19 @@ export function normalizePdf(raw: Partial<PdfFile> | null | undefined): PdfFile 
     fontPt: clampFontPt(Number(source.fontPt), defaultPdf.fontPt),
     hideCheckboxes: Boolean(source.hideCheckboxes),
     hideCodeBlocks: Boolean(source.hideCodeBlocks),
+    watermark: watermark ?? defaultPdf.watermark,
   };
+}
+
+/** Open the system print dialog. Outside the app, off Windows, or if the native command fails, this is window.print(). */
+export function printNote(): Promise<void> {
+  if (!inApp() || !navigator.userAgent.includes("Windows")) {
+    window.print();
+    return Promise.resolve();
+  }
+  return invoke<void>("print_note").catch(() => {
+    window.print();
+  });
 }
 
 /** Saved PDF options. Outside the app this is the default file. */
@@ -201,6 +223,7 @@ export type PrintPage = {
   pageNumberFormat: PageNumberFormat;
   hideHeaderFooterFirst: boolean;
   pageNumberFirst: boolean;
+  watermark: Watermark;
   lang: Lang;
 };
 
@@ -302,6 +325,7 @@ export function printPage(
     pageNumberFormat: file.pageNumberFormat,
     hideHeaderFooterFirst: file.hideHeaderFooterFirst,
     pageNumberFirst: file.pageNumberFirst,
+    watermark: file.watermark,
     lang,
   };
 }
@@ -314,8 +338,28 @@ function pageNumberOnBottom(page: PrintPage): boolean {
   return page.pageNumber && page.pageNumberPlace.startsWith("bottom");
 }
 
-function marginBoxCss(place: PageNumberPlace, content: string, page: PrintPage): string {
-  return `@${place} { content: ${content}; color: #1c1c1c; font-family: ${page.fontFamily}; font-size: ${page.fontPt}pt; }`;
+function marginBoxCss(place: PageNumberPlace, content: string, page: PrintPage, color = "#1c1c1c"): string {
+  return `@${place} { content: ${content}; color: ${color}; font-family: ${page.fontFamily}; font-size: ${page.fontPt}pt; }`;
+}
+
+/** Top-right, unless the page number already sits there. Then the mark moves left. */
+function watermarkPlace(
+  page: PrintPage,
+  header: string,
+  footer: string,
+  showNumber: boolean,
+): PageNumberPlace {
+  if (showNumber && resolvedPagePlace(page.pageNumberPlace, header, footer) === "top-right") {
+    return "top-left";
+  }
+  return "top-right";
+}
+
+function watermarkColor(watermark: Watermark): string {
+  if (watermark === "faint") {
+    return "rgba(28, 28, 28, 0.15)";
+  }
+  return "#1c1c1c";
 }
 
 function quotedContent(text: string): string {
@@ -333,9 +377,11 @@ function boxesForPage(
 ): string {
   const place = showNumber ? resolvedPagePlace(page.pageNumberPlace, header, footer) : null;
   const numberCss = pageNumberCss(page.pageNumberFormat, page.lang);
+  const markBox = page.watermark === "hidden" ? null : watermarkPlace(page, header, footer, showNumber);
   const rules: string[] = [];
   for (const box of marginBoxes) {
     let content = "none";
+    let color = "#1c1c1c";
     if (box === "top-center") {
       content = quotedContent(header);
     }
@@ -345,12 +391,16 @@ function boxesForPage(
     if (place === box) {
       content = numberCss;
     }
-    rules.push(marginBoxCss(box, content, page));
+    if (markBox === box && content === "none") {
+      content = '"Latebra"';
+      color = watermarkColor(page.watermark);
+    }
+    rules.push(marginBoxCss(box, content, page, color));
   }
   return rules.join(" ");
 }
 
-/** A4 page rule with header, footer, page number, and first-page switches. */
+/** A4 page rule with header, footer, page number, Latebra mark, and first-page switches. */
 export function printPageCss(page: PrintPage): string {
   const top = page.header || pageNumberOnTop(page) ? page.marginMm + extraMarginMm : page.marginMm;
   const bottom =
@@ -377,6 +427,15 @@ function checkPdf(): void {
   }
   if (!defaultPdf.pageNumberFirst || defaultPdf.headingColor !== "#1C1C1C") {
     throw new Error("pdf failed: default first page or heading color");
+  }
+  if (defaultPdf.watermark !== "normal") {
+    throw new Error("pdf failed: default watermark");
+  }
+  if (normalizePdf({ watermark: "loud" as Watermark }).watermark !== "normal") {
+    throw new Error("pdf failed: broken watermark");
+  }
+  if (normalizePdf({}).watermark !== "normal") {
+    throw new Error("pdf failed: missing watermark");
   }
   if (clampMargin(20, 20) !== 20 || clampMargin(9, 20) !== 20 || clampMargin(31, 18) !== 18) {
     throw new Error("pdf failed: margin clamp");
@@ -460,6 +519,26 @@ function checkPdf(): void {
   if (!plainCss.includes("margin: 20mm 20mm 20mm 20mm")) {
     throw new Error("pdf failed: default page margin");
   }
+  if (!plainCss.includes('@top-right { content: "Latebra"; color: #1c1c1c')) {
+    throw new Error("pdf failed: normal watermark");
+  }
+  const faintCss = printPageCss(printPage({ ...defaultPdf, watermark: "faint" }, "", "", "en", null));
+  if (!faintCss.includes('@top-right { content: "Latebra"; color: rgba(28, 28, 28, 0.15)')) {
+    throw new Error("pdf failed: faint watermark");
+  }
+  const hiddenCss = printPageCss(printPage({ ...defaultPdf, watermark: "hidden" }, "", "", "en", null));
+  if (hiddenCss.includes("Latebra")) {
+    throw new Error("pdf failed: hidden watermark");
+  }
+  const markClash = printPageCss(
+    printPage({ ...defaultPdf, pageNumber: true, pageNumberPlace: "top-right" }, "", "", "en", null),
+  );
+  if (
+    !markClash.includes("@top-right { content: counter(page)") ||
+    !markClash.includes('@top-left { content: "Latebra"')
+  ) {
+    throw new Error("pdf failed: watermark moves left");
+  }
   const headerCss = printPageCss(printPage({ ...defaultPdf, headerSource: "name" }, "Notes", "", "en", null));
   if (!headerCss.includes("margin: 28mm 20mm 20mm 20mm") || !headerCss.includes('@top-center { content: "Notes"')) {
     throw new Error("pdf failed: header margin");
@@ -486,6 +565,9 @@ function checkPdf(): void {
   if (!clashCss.includes('@top-center { content: "Notes"') || !clashCss.includes('@top-right { content: "Página " counter(page)')) {
     throw new Error("pdf failed: center collision css");
   }
+  if (!clashCss.includes('@top-left { content: "Latebra"')) {
+    throw new Error("pdf failed: watermark yields to the moved number");
+  }
   const firstCss = printPageCss(
     printPage(
       {
@@ -504,6 +586,9 @@ function checkPdf(): void {
   const firstOnly = firstCss.split("@page :first")[1] ?? "";
   if (!firstOnly.includes("@top-center { content: counter(page)")) {
     throw new Error("pdf failed: first page number returns to center");
+  }
+  if (!firstOnly.includes('@top-right { content: "Latebra"')) {
+    throw new Error("pdf failed: first page keeps the watermark");
   }
   const noFirstNumber = printPageCss(
     printPage({ ...defaultPdf, pageNumber: true, pageNumberFirst: false }, "", "", "en", null),

@@ -4,7 +4,7 @@ mod pdf;
 mod themes;
 
 use files::{ask_unsaved, open_note, save_note_as, write_note};
-use pdf::{load_pdf, save_pdf};
+use pdf::{load_pdf, print_note, save_pdf};
 use themes::{load_themes, save_themes};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::{Emitter, Manager};
@@ -29,6 +29,7 @@ pub fn run() {
             save_themes,
             load_pdf,
             save_pdf,
+            print_note,
             set_language
         ])
         .run(tauri::generate_context!())

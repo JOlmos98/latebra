@@ -68,7 +68,11 @@ const en = {
   fontPt: "Font size (pt)",
   hideCheckboxes: "Hide checkboxes",
   hideCodeBlocks: "Hide code blocks",
-  printNotice: "Leave the system margins as they are and turn off its headers and footers.",
+  watermark: "Watermark",
+  watermarkNormal: "Normal",
+  watermarkFaint: "Faint",
+  watermarkHidden: "Hidden",
+  printNotice: "Leave the system margins as they are.",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -135,7 +139,11 @@ const es: Record<MessageKey, string> = {
   fontPt: "Tamaño de letra (pt)",
   hideCheckboxes: "Ocultar casillas",
   hideCodeBlocks: "Ocultar bloques de código",
-  printNotice: "Deja los márgenes del sistema y apaga sus encabezados y pies.",
+  watermark: "Marca",
+  watermarkNormal: "Normal",
+  watermarkFaint: "Poca opacidad",
+  watermarkHidden: "Oculta",
+  printNotice: "Deja los márgenes del sistema.",
 };
 
 const fr: Record<MessageKey, string> = {
@@ -200,8 +208,11 @@ const fr: Record<MessageKey, string> = {
   fontPt: "Taille de police (pt)",
   hideCheckboxes: "Masquer les cases",
   hideCodeBlocks: "Masquer les blocs de code",
-  printNotice:
-    "Laissez les marges du système et désactivez ses en-têtes et pieds de page.",
+  watermark: "Marque",
+  watermarkNormal: "Normale",
+  watermarkFaint: "Peu opaque",
+  watermarkHidden: "Masquée",
+  printNotice: "Laissez les marges du système.",
 };
 
 const tables: Record<Lang, Record<MessageKey, string>> = { en, es, fr };
