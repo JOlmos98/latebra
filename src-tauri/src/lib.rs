@@ -3,7 +3,7 @@ mod i18n;
 mod pdf;
 mod themes;
 
-use files::{ask_unsaved, open_note, save_note_as, write_note};
+use files::{ask_unsaved, note_already_open, open_note, pick_save_note, write_note};
 use pdf::{load_pdf, print_note, save_pdf};
 use themes::{load_themes, save_themes};
 use tauri::menu::{Menu, MenuItem, Submenu};
@@ -23,7 +23,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_note,
             write_note,
-            save_note_as,
+            pick_save_note,
+            note_already_open,
             ask_unsaved,
             load_themes,
             save_themes,

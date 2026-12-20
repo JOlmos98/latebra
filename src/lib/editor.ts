@@ -93,6 +93,19 @@ export function mountEditor(
   return view;
 }
 
+/** Fresh editor state for a tab that has not been shown yet. */
+export function createEditorState(text: string, onChange: (text: string) => void): EditorState {
+  return EditorState.create({
+    doc: text,
+    extensions: editorExtensions(onChange),
+  });
+}
+
+/** Put a saved tab state back in the editor. Undo and the cursor come with it. */
+export function showEditorState(view: EditorView, state: EditorState): void {
+  view.setState(state);
+}
+
 /**
 Replace the open note.
 Undo starts over, so the previous file cannot be undone into this one.
@@ -102,10 +115,5 @@ export function replaceDocument(
   text: string,
   onChange: (text: string) => void,
 ): void {
-  view.setState(
-    EditorState.create({
-      doc: text,
-      extensions: editorExtensions(onChange),
-    }),
-  );
+  view.setState(createEditorState(text, onChange));
 }

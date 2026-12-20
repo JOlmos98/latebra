@@ -22,9 +22,14 @@ export function writeNote(path: string, text: string): Promise<void> {
   return invoke("write_note", { path, text });
 }
 
-/** Ask for a path and write. Null means the person cancelled. */
-export function saveNoteAs(text: string, suggestedName: string): Promise<string | null> {
-  return invoke<string | null>("save_note_as", { text, suggestedName });
+/** Ask for a path without writing. Null means the person cancelled. */
+export function pickSaveNote(suggestedName: string): Promise<string | null> {
+  return invoke<string | null>("pick_save_note", { suggestedName });
+}
+
+/** Native notice that this path is already open in another tab. */
+export function noteAlreadyOpen(): Promise<void> {
+  return invoke("note_already_open");
 }
 
 /** Yes saves, No discards, Cancel stays. */

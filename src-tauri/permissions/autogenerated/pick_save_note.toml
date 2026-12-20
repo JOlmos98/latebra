@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pick-save-note"
+description = "Enables the pick_save_note command without any pre-configured scope."
+commands.allow = ["pick_save_note"]
+
+[[permission]]
+identifier = "deny-pick-save-note"
+description = "Denies the pick_save_note command without any pre-configured scope."
+commands.deny = ["pick_save_note"]

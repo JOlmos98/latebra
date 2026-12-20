@@ -73,6 +73,9 @@ const en = {
   watermarkFaint: "Faint",
   watermarkHidden: "Hidden",
   printNotice: "Leave the system margins as they are.",
+  openTabs: "Open documents",
+  closeTab: "Close tab",
+  newTab: "New tab",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -144,6 +147,9 @@ const es: Record<MessageKey, string> = {
   watermarkFaint: "Poca opacidad",
   watermarkHidden: "Oculta",
   printNotice: "Deja los márgenes del sistema.",
+  openTabs: "Documentos abiertos",
+  closeTab: "Cerrar pestaña",
+  newTab: "Nueva pestaña",
 };
 
 const fr: Record<MessageKey, string> = {
@@ -213,6 +219,9 @@ const fr: Record<MessageKey, string> = {
   watermarkFaint: "Peu opaque",
   watermarkHidden: "Masquée",
   printNotice: "Laissez les marges du système.",
+  openTabs: "Documents ouverts",
+  closeTab: "Fermer l'onglet",
+  newTab: "Nouvel onglet",
 };
 
 const tables: Record<Lang, Record<MessageKey, string>> = { en, es, fr };
