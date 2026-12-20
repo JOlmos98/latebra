@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::i18n;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{
     DialogExt, FileDialogBuilder, MessageDialogButtons, MessageDialogResult,
@@ -77,7 +78,7 @@ pub async fn ask_unsaved(app: AppHandle, name: String) -> String {
 }
 
 fn ask_unsaved_sync(app: AppHandle, name: String) -> String {
-    let message = format!("Save changes to {name}?");
+    let message = i18n::save_changes(&name);
     let mut ask = app
         .dialog()
         .message(message)
@@ -99,19 +100,19 @@ fn ask_unsaved_sync(app: AppHandle, name: String) -> String {
 
 fn pick_open_path(app: &AppHandle) -> Option<PathBuf> {
     let picked = file_dialog(app)
-        .add_filter("Markdown", &["md", "markdown", "txt"])
-        .add_filter("All files", &["*"])
-        .set_title("Open")
+        .add_filter(i18n::markdown_filter(), &["md", "markdown", "txt"])
+        .add_filter(i18n::all_files(), &["*"])
+        .set_title(i18n::open_title())
         .blocking_pick_file()?;
     picked.into_path().ok()
 }
 
 fn pick_save_path(app: &AppHandle, suggested_name: &str) -> Option<PathBuf> {
     let picked = file_dialog(app)
-        .add_filter("Markdown", &["md", "markdown", "txt"])
-        .add_filter("All files", &["*"])
+        .add_filter(i18n::markdown_filter(), &["md", "markdown", "txt"])
+        .add_filter(i18n::all_files(), &["*"])
         .set_file_name(suggested_name)
-        .set_title("Save")
+        .set_title(i18n::save_title())
         .blocking_save_file()?;
     picked.into_path().ok()
 }
@@ -139,11 +140,11 @@ fn write_or_warn(app: &AppHandle, path: &Path, text: &str) -> Result<(), String>
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
     let temp_path = temp_beside(path);
     if let Err(err) = std::fs::write(&temp_path, text) {
-        return Err(format!("Could not save the file. {err}"));
+        return Err(i18n::could_not_save(&err));
     }
     if let Err(err) = std::fs::rename(&temp_path, path) {
         let _ = std::fs::remove_file(&temp_path);
-        return Err(format!("Could not save the file. {err}"));
+        return Err(i18n::could_not_save(&err));
     }
     Ok(())
 }
@@ -161,16 +162,16 @@ fn read_utf8(path: &Path) -> Result<String, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
-            Err("This file is not UTF-8 text.".to_string())
+            Err(i18n::not_utf8())
         }
-        Err(err) => Err(format!("Could not open the file. {err}")),
+        Err(err) => Err(i18n::could_not_open(&err)),
     }
 }
 
 fn path_text(path: &Path) -> Result<String, String> {
     path.to_str()
         .map(str::to_string)
-        .ok_or_else(|| "The file path is not valid text.".to_string())
+        .ok_or_else(i18n::bad_path)
 }
 
 /// Run a dialog away from the window thread. A blocking dialog on that thread never appears.
@@ -179,7 +180,7 @@ async fn run_dialog<T: Send + 'static>(
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|_| "Could not open the dialog.".to_string())
+        .map_err(|_| i18n::dialog_failed())
 }
 
 fn show_error(app: &AppHandle, message: &str) {

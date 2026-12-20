@@ -26,13 +26,13 @@ export type ThemesFile = {
 };
 
 export const colorFields = [
-  { key: "bg", label: "App" },
-  { key: "editor", label: "Editor" },
-  { key: "preview", label: "Preview" },
-  { key: "text", label: "Text" },
-  { key: "muted", label: "Muted" },
-  { key: "accent", label: "Accent" },
-  { key: "border", label: "Border" },
+  { key: "bg" },
+  { key: "editor" },
+  { key: "preview" },
+  { key: "text" },
+  { key: "muted" },
+  { key: "accent" },
+  { key: "border" },
 ] as const;
 
 export type ColorKey = (typeof colorFields)[number]["key"];

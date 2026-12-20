@@ -6,8 +6,36 @@
   import { mountEditor, replaceDocument, sampleNote } from "$lib/editor";
   import { nextFontPercent } from "$lib/font-zoom";
   import { askUnsaved, inApp, openNote, saveNoteAs, writeNote } from "$lib/files";
+  import {
+    applyNativeLanguage,
+    languageChoices,
+    readLanguage,
+    saveLanguage,
+    t,
+    type Lang,
+    type MessageKey,
+  } from "$lib/i18n";
   import { version } from "../../package.json";
-  import { renderPreview } from "$lib/preview";
+  import {
+    type HeaderSource,
+    type PageNumberFormat,
+    type PageNumberPlace,
+    type PdfFile,
+    type Watermark,
+    clampFontPt,
+    clampMargin,
+    defaultPdf,
+    documentTitle,
+    firstHeading,
+    loadPdf,
+    printBody,
+    printPage,
+    printNote,
+    printPageCss,
+    resolveHeader,
+    savePdf,
+  } from "$lib/pdf";
+  import { renderPreview, toggleTaskLine } from "$lib/preview";
   import { lineForScrollTop, measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
   import {
     type ColorKey,
@@ -116,6 +144,71 @@
 
   /** File menu. Starts closed. The File button opens and closes it. */
   let fileOpen = $state(false);
+
+  /** UI language. Saved choice, or the system language on the first visit. */
+  let lang = $state<Lang>(readLanguage());
+
+  /** Language panel. The language button opens and closes it. */
+  let langOpen = $state(false);
+
+  /** Saved PDF options. Defaults until pdf.json is read. */
+  let pdfSettings = $state<PdfFile>({ ...defaultPdf });
+
+  /** True after a local PDF save, so a late load does not overwrite it. */
+  let pdfTouched = false;
+
+  /** False in the app until pdf.json has been read, or the read has failed. */
+  let pdfReady = $state(!inApp());
+
+  /** Export dialog. Starts closed. */
+  let pdfOpen = $state(false);
+
+  /** Options shown in the dialog. Cancel throws this copy away. */
+  let pdfDraft = $state<PdfFile>({ ...defaultPdf });
+
+  /** Document name for this export. Not stored in pdf.json. */
+  let pdfDocName = $state("");
+
+  /** Heading color text before it is accepted. Null means show the draft hex. */
+  let pdfColorDraft = $state<string | null>(null);
+
+  /** Margin text before Print. */
+  let pdfMarginDraft = $state("20");
+
+  /** Font size text before Print. */
+  let pdfFontDraft = $state("12");
+
+  /** Built-in Light and Dark follow the UI language. Other names stay as stored. */
+  function themeLabel(name: string): string {
+    if (name === lightName) {
+      return t(lang, "themeLight");
+    }
+    if (name === darkName) {
+      return t(lang, "themeDark");
+    }
+    return name;
+  }
+
+  /** Color row label in the theme panel. */
+  function colorLabel(key: ColorKey): string {
+    const keys: Record<ColorKey, MessageKey> = {
+      bg: "colorApp",
+      editor: "colorEditor",
+      preview: "colorPreview",
+      text: "colorText",
+      muted: "colorMuted",
+      accent: "colorAccent",
+      border: "colorBorder",
+    };
+    return t(lang, keys[key]);
+  }
+
+  /** Switch the chrome language and remember it. */
+  function chooseLanguage(next: Lang) {
+    lang = next;
+    saveLanguage(next);
+    langOpen = false;
+  }
 
   /** Text in a color field before it is accepted. Absent means show the saved hex. */
   let colorDrafts = $state<Partial<Record<ColorKey, string>>>({});
@@ -292,14 +385,14 @@
   /** File name for the save question, or Untitled when the note has no path. */
   function noteName(path: string | null): string {
     if (!path) {
-      return "Untitled";
+      return t(lang, "untitled");
     }
     const parts = path.split(/[/\\]/);
     const name = parts[parts.length - 1];
     if (name) {
       return name;
     }
-    return "Untitled";
+    return t(lang, "untitled");
   }
 
   /** Name offered by Save As. A new note starts as untitled.md. */
@@ -445,8 +538,8 @@
     }
   }
 
-  /** Button label. Copied! for a second after the Markdown is on the clipboard. */
-  let copyLabel = $state("Copy");
+  /** True for a second after the Markdown is on the clipboard. */
+  let copied = $state(false);
 
   /** Drops a pending Copied! so a second copy keeps the label for a full second. */
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -455,17 +548,17 @@
   function copyMarkdown() {
     navigator.clipboard.writeText(note.text).then(
       () => {
-        copyLabel = "Copied!";
+        copied = true;
         if (copyTimer !== undefined) {
           clearTimeout(copyTimer);
         }
         copyTimer = setTimeout(() => {
-          copyLabel = "Copy";
+          copied = false;
           copyTimer = undefined;
         }, 1000);
       },
       () => {
-        copyLabel = "Copy";
+        copied = false;
       },
     );
   }
@@ -592,6 +685,11 @@
   });
 
   $effect(() => {
+    document.documentElement.lang = lang;
+    applyNativeLanguage(lang);
+  });
+
+  $effect(() => {
     if (!inApp()) {
       return;
     }
@@ -613,13 +711,26 @@
         activeTheme = resolvedActive(file);
       })
       .catch(() => {});
+    loadPdf()
+      .then((file) => {
+        if (!alive || pdfTouched) {
+          return;
+        }
+        pdfSettings = file;
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) {
+          pdfReady = true;
+        }
+      });
     return () => {
       alive = false;
     };
   });
 
   $effect(() => {
-    if (!themeOpen && !fileOpen) {
+    if (!themeOpen && !fileOpen && !langOpen) {
       return;
     }
     const close = (event: MouseEvent) => {
@@ -639,6 +750,12 @@
           fileOpen = false;
         }
       }
+      if (langOpen) {
+        const panel = document.querySelector(".lang-panel");
+        if (!panel?.contains(target)) {
+          langOpen = false;
+        }
+      }
     };
     window.addEventListener("click", close);
     return () => {
@@ -646,9 +763,9 @@
     };
   });
 
-  /** Escape closes File and Theme. */
+  /** Escape closes File, Theme, Language, and the PDF dialog. */
   $effect(() => {
-    if (!themeOpen && !fileOpen) {
+    if (!themeOpen && !fileOpen && !langOpen && !pdfOpen) {
       return;
     }
     const close = (event: KeyboardEvent) => {
@@ -657,6 +774,10 @@
       }
       fileOpen = false;
       themeOpen = false;
+      langOpen = false;
+      if (pdfOpen) {
+        cancelPdf();
+      }
     };
     window.addEventListener("keydown", close);
     return () => {
@@ -670,18 +791,116 @@
   /** Printed preview. Hidden on screen. The print stylesheet shows only this. */
   let printSheet: HTMLDivElement | undefined = $state();
 
+  /** Rewrite the print @page rule for this export. Cancel never calls this. */
+  function writePrintPage(css: string) {
+    let node = document.getElementById("pdf-page");
+    if (!(node instanceof HTMLStyleElement)) {
+      node = document.createElement("style");
+      node.id = "pdf-page";
+      document.head.appendChild(node);
+    }
+    node.textContent = css;
+  }
+
+  /** Put body classes, variables, and margin boxes on the sheet before print. */
+  function applyPrintBody(sheet: HTMLDivElement, file: PdfFile, docName: string) {
+    const customFont = currentCustom?.font ?? null;
+    const body = printBody(file, customFont);
+    sheet.classList.toggle("numbered", body.numbered);
+    sheet.classList.toggle("hide-checkboxes", body.hideCheckboxes);
+    sheet.classList.toggle("hide-code", body.hideCode);
+    sheet.style.setProperty("--pdf-heading", body.headingColor);
+    sheet.style.setProperty("--pdf-font-pt", `${body.fontPt}pt`);
+    sheet.style.setProperty("--pdf-font", body.fontFamily);
+    const header = resolveHeader(file.headerSource, docName, firstHeading(sheet), file.headerText);
+    const page = printPage(file, header, file.footerText, lang, customFont);
+    writePrintPage(printPageCss(page));
+  }
+
   /**
   Print the preview on paper, in light colors.
   The sheet is filled in this click so the dialog is not a debounce behind.
   */
-  function exportPdf() {
+  function exportPdf(file: PdfFile, docName: string) {
     const html = renderPreview(note.text);
     previewHtml = html;
     const sheet = printSheet;
     if (sheet) {
       sheet.innerHTML = html;
+      applyPrintBody(sheet, file, docName);
     }
-    window.print();
+    printNote().catch(() => {});
+  }
+
+  /** Open the PDF dialog from the saved options and the current note name. */
+  function openPdfDialog() {
+    if (!pdfReady) {
+      return;
+    }
+    fileOpen = false;
+    themeOpen = false;
+    langOpen = false;
+    pdfDraft = { ...pdfSettings };
+    pdfDocName = documentTitle(note.path, t(lang, "untitled"));
+    pdfColorDraft = null;
+    pdfMarginDraft = String(pdfSettings.marginMm);
+    pdfFontDraft = String(pdfSettings.fontPt);
+    pdfOpen = true;
+  }
+
+  /** Close the dialog and drop the draft. */
+  function cancelPdf() {
+    pdfOpen = false;
+    pdfColorDraft = null;
+  }
+
+  /** Keep a typed heading color when it is a real color. */
+  function typePdfColor(value: string) {
+    pdfColorDraft = value;
+    const parsed = parseColor(value);
+    if (!parsed) {
+      return;
+    }
+    pdfDraft = { ...pdfDraft, headingColor: parsed };
+  }
+
+  /** Restore the last valid heading color when the field is left. */
+  function leavePdfColor() {
+    const parsed = pdfColorDraft === null ? pdfDraft.headingColor : parseColor(pdfColorDraft);
+    pdfColorDraft = null;
+    if (!parsed) {
+      return;
+    }
+    pdfDraft = { ...pdfDraft, headingColor: parsed };
+  }
+
+  /** The picker always yields a color. */
+  function pickPdfColor(value: string) {
+    const parsed = parseColor(value);
+    if (!parsed) {
+      return;
+    }
+    pdfColorDraft = null;
+    pdfDraft = { ...pdfDraft, headingColor: parsed };
+  }
+
+  /** Save the draft, close the dialog, and open the system print dialog. */
+  function printPdf() {
+    const headingColor = parseColor(pdfColorDraft ?? pdfDraft.headingColor) ?? pdfDraft.headingColor;
+    const marginMm = clampMargin(Number(pdfMarginDraft), pdfDraft.marginMm);
+    const fontPt = clampFontPt(Number(pdfFontDraft), pdfDraft.fontPt);
+    const next: PdfFile = {
+      ...pdfDraft,
+      headingColor,
+      marginMm,
+      fontPt,
+    };
+    pdfSettings = next;
+    pdfTouched = true;
+    savePdf(next).catch(() => {});
+    pdfOpen = false;
+    pdfColorDraft = null;
+    exportPdf(next, pdfDocName);
   }
 
   /** The preview pane is the scroller. The node inside holds the rendered blocks. */
@@ -839,8 +1058,48 @@
     };
   });
 
+  /** Flip the Markdown task for a preview checkbox. The preview redraws at once. */
+  function togglePreviewTask(event: MouseEvent): boolean {
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      return false;
+    }
+    const box = target.closest(".task-list-item-checkbox");
+    if (!box) {
+      return false;
+    }
+    event.preventDefault();
+
+    const item = box.closest("li");
+    const lineText = item?.getAttribute("data-line") ?? "";
+    const line = Number(lineText);
+    if (!Number.isInteger(line) || line < 1) {
+      return true;
+    }
+
+    const view = editorView;
+    if (!view) {
+      return true;
+    }
+    const next = toggleTaskLine(view.state.doc.toString(), line);
+    if (next === null) {
+      return true;
+    }
+
+    const lineAt = view.state.doc.line(line);
+    const insert = next.split("\n")[line - 1] ?? lineAt.text;
+    view.dispatch({
+      changes: { from: lineAt.from, to: lineAt.to, insert },
+    });
+    previewHtml = renderPreview(view.state.doc.toString());
+    return true;
+  }
+
   /** Open http(s) links outside the window. Anything else stays in the preview. */
   function openPreviewLink(event: MouseEvent) {
+    if (event.type === "click" && togglePreviewTask(event)) {
+      return;
+    }
     const target = event.target;
     if (!(target instanceof Element)) {
       return;
@@ -862,7 +1121,7 @@
     });
   }
 
-  /** Catch link clicks inside the rendered note, including Enter on a focused link. */
+  /** Catch task and link clicks inside the rendered note, including Enter on a focused link. */
   function previewLinks(node: HTMLElement) {
     node.addEventListener("click", openPreviewLink);
     node.addEventListener("auxclick", openPreviewLink);
@@ -895,10 +1154,11 @@
         onclick={(event) => {
           event.stopPropagation();
           themeOpen = false;
+          langOpen = false;
           fileOpen = !fileOpen;
         }}
       >
-        File
+        {t(lang, "file")}
       </button>
     </div>
     <div class="toolbar-group toolbar-modes">
@@ -907,29 +1167,42 @@
         aria-pressed={mode === "editor"}
         onclick={() => chooseMode("editor")}
       >
-        Editor
+        {t(lang, "editor")}
       </button>
       <button
         type="button"
         aria-pressed={mode === "preview"}
         onclick={() => chooseMode("preview")}
       >
-        Preview
+        {t(lang, "preview")}
       </button>
       <button
         type="button"
         aria-pressed={mode === "split"}
         onclick={() => chooseMode("split")}
       >
-        Split
+        {t(lang, "split")}
       </button>
     </div>
     <div class="toolbar-group">
       <button type="button" aria-pressed={syncScroll} onclick={toggleSyncScroll}>
-        Sync scroll
+        {t(lang, "syncScroll")}
       </button>
       <button type="button" aria-pressed={numberHeadings} onclick={toggleNumberHeadings}>
-        Number headings
+        {t(lang, "numberHeadings")}
+      </button>
+      <button
+        type="button"
+        aria-expanded={langOpen}
+        aria-haspopup="true"
+        onclick={(event) => {
+          event.stopPropagation();
+          fileOpen = false;
+          themeOpen = false;
+          langOpen = !langOpen;
+        }}
+      >
+        {languageChoices.find((choice) => choice.id === lang)?.label}
       </button>
       <button
         type="button"
@@ -937,15 +1210,16 @@
         onclick={(event) => {
           event.stopPropagation();
           fileOpen = false;
+          langOpen = false;
           themeOpen = !themeOpen;
         }}
       >
-        {activeTheme}
+        {themeLabel(activeTheme)}
       </button>
     </div>
     </div>
     {#if fileOpen}
-      <div class="file-panel" aria-label="File">
+      <div class="file-panel" aria-label={t(lang, "file")}>
         <button
           type="button"
           onclick={() => {
@@ -953,7 +1227,7 @@
             void newNote();
           }}
         >
-          New
+          {t(lang, "new")}
         </button>
         <button
           type="button"
@@ -962,7 +1236,7 @@
             void openFile();
           }}
         >
-          Open
+          {t(lang, "open")}
         </button>
         <button
           type="button"
@@ -971,7 +1245,7 @@
             void saveCurrent();
           }}
         >
-          Save
+          {t(lang, "save")}
         </button>
         <button
           type="button"
@@ -980,7 +1254,7 @@
             void saveAsCurrent();
           }}
         >
-          Save As
+          {t(lang, "saveAs")}
         </button>
         <button
           type="button"
@@ -989,16 +1263,16 @@
             copyMarkdown();
           }}
         >
-          {copyLabel}
+          {copied ? t(lang, "copied") : t(lang, "copy")}
         </button>
         <button
           type="button"
+          disabled={!pdfReady}
           onclick={() => {
-            fileOpen = false;
-            exportPdf();
+            openPdfDialog();
           }}
         >
-          Export PDF
+          {t(lang, "exportPdf")}
         </button>
         <button
           type="button"
@@ -1007,12 +1281,25 @@
             void resetNote();
           }}
         >
-          Reset
+          {t(lang, "reset")}
         </button>
       </div>
     {/if}
+    {#if langOpen}
+      <div class="lang-panel" aria-label={t(lang, "language")}>
+        {#each languageChoices as choice (choice.id)}
+          <button
+            type="button"
+            aria-pressed={lang === choice.id}
+            onclick={() => chooseLanguage(choice.id)}
+          >
+            {choice.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
     {#if themeOpen}
-      <div class="theme-panel" aria-label="Theme">
+      <div class="theme-panel" aria-label={t(lang, "theme")}>
         <div class="theme-list">
           {#each themeNames as name (name)}
             <button
@@ -1020,19 +1307,19 @@
               aria-pressed={activeTheme === name}
               onclick={() => chooseTheme(name)}
             >
-              {name}
+              {themeLabel(name)}
             </button>
           {/each}
         </div>
         <div class="theme-actions">
-          <button type="button" onclick={createTheme}>New</button>
+          <button type="button" onclick={createTheme}>{t(lang, "new")}</button>
           {#if currentCustom}
-            <button type="button" onclick={() => deleteTheme(currentCustom.name)}>Delete</button>
+            <button type="button" onclick={() => deleteTheme(currentCustom.name)}>{t(lang, "delete")}</button>
           {/if}
         </div>
         {#if currentCustom}
           <label class="theme-field">
-            Name
+            {t(lang, "name")}
             <input
               type="text"
               value={nameDraft ?? currentCustom.name}
@@ -1042,7 +1329,7 @@
           </label>
           {#each colorFields as field (field.key)}
             <label class="theme-color">
-              <span>{field.label}</span>
+              <span>{colorLabel(field.key)}</span>
               <input
                 type="color"
                 value={currentCustom[field.key].toLowerCase()}
@@ -1060,7 +1347,7 @@
             </label>
           {/each}
           <label class="theme-field">
-            Font
+            {t(lang, "font")}
             <input
               type="text"
               spellcheck="false"
@@ -1080,7 +1367,7 @@
       class:is-hidden={mode === "preview"}
       class:is-split={mode === "split"}
       style:flex-basis={mode === "split" ? `${editorShare * 100}%` : undefined}
-      aria-label="Editor"
+      aria-label={t(lang, "editor")}
     >
       <div class="editor-host" bind:this={editorHost}></div>
     </section>
@@ -1088,7 +1375,7 @@
       <div
         class="split-bar"
         role="slider"
-        aria-label="Editor width"
+        aria-label={t(lang, "editorWidth")}
         aria-orientation="horizontal"
         aria-valuemin={20}
         aria-valuemax={80}
@@ -1099,7 +1386,7 @@
       ></div>
     {/if}
     {#if mode !== "editor"}
-      <section class="pane preview-pane" aria-label="Preview" bind:this={previewPane}>
+      <section class="pane preview-pane" aria-label={t(lang, "preview")} bind:this={previewPane}>
         <div class="preview" class:numbered={numberHeadings} use:previewLinks bind:this={previewNode}>
           {@html previewHtml}
         </div>
@@ -1108,9 +1395,240 @@
   </main>
 
   <footer class="status">
-    <span class="status-note">{noteName(note.path)} · {note.dirty ? "Unsaved" : "Saved"} · UTF-8</span>
+    <span class="status-note">{noteName(note.path)} · {note.dirty ? t(lang, "unsaved") : t(lang, "saved")} · UTF-8</span>
     <span class="status-version">{version}</span>
   </footer>
+
+  {#if pdfOpen}
+    <div
+      class="pdf-overlay"
+      role="presentation"
+      onclick={(event) => {
+        if (event.target === event.currentTarget) {
+          cancelPdf();
+        }
+      }}
+      onkeydown={(event) => {
+        if (event.key === "Escape") {
+          cancelPdf();
+        }
+      }}
+    >
+      <div class="pdf-dialog" role="dialog" aria-modal="true" aria-label={t(lang, "exportPdf")}>
+        <h2>{t(lang, "exportPdf")}</h2>
+
+        <label class="pdf-color">
+          <span>{t(lang, "headingColor")}</span>
+          <input
+            type="color"
+            value={pdfDraft.headingColor.toLowerCase()}
+            oninput={(event) => pickPdfColor(event.currentTarget.value)}
+          />
+          <input
+            type="text"
+            spellcheck="false"
+            value={pdfColorDraft ?? pdfDraft.headingColor}
+            oninput={(event) => typePdfColor(event.currentTarget.value)}
+            onblur={leavePdfColor}
+          />
+        </label>
+
+        <label class="pdf-check">
+          <input
+            type="checkbox"
+            checked={pdfDraft.numberHeadings}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, numberHeadings: event.currentTarget.checked };
+            }}
+          />
+          <span>{t(lang, "numberHeadings")}</span>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "header")}</span>
+          <select
+            value={pdfDraft.headerSource}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, headerSource: event.currentTarget.value as HeaderSource };
+            }}
+          >
+            <option value="none">{t(lang, "headerNone")}</option>
+            <option value="name">{t(lang, "headerName")}</option>
+            <option value="heading">{t(lang, "headerHeading")}</option>
+            <option value="custom">{t(lang, "headerCustom")}</option>
+          </select>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "documentName")}</span>
+          <input
+            type="text"
+            value={pdfDocName}
+            oninput={(event) => (pdfDocName = event.currentTarget.value)}
+          />
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "headerText")}</span>
+          <input
+            type="text"
+            value={pdfDraft.headerText}
+            oninput={(event) => {
+              pdfDraft = { ...pdfDraft, headerText: event.currentTarget.value };
+            }}
+          />
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "footer")}</span>
+          <input
+            type="text"
+            value={pdfDraft.footerText}
+            oninput={(event) => {
+              pdfDraft = { ...pdfDraft, footerText: event.currentTarget.value };
+            }}
+          />
+        </label>
+
+        <label class="pdf-check">
+          <input
+            type="checkbox"
+            checked={pdfDraft.pageNumber}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, pageNumber: event.currentTarget.checked };
+            }}
+          />
+          <span>{t(lang, "pageNumber")}</span>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "pageNumberPlace")}</span>
+          <select
+            value={pdfDraft.pageNumberPlace}
+            onchange={(event) => {
+              pdfDraft = {
+                ...pdfDraft,
+                pageNumberPlace: event.currentTarget.value as PageNumberPlace,
+              };
+            }}
+          >
+            <option value="top-left">{t(lang, "placeTopLeft")}</option>
+            <option value="top-center">{t(lang, "placeTopCenter")}</option>
+            <option value="top-right">{t(lang, "placeTopRight")}</option>
+            <option value="bottom-left">{t(lang, "placeBottomLeft")}</option>
+            <option value="bottom-center">{t(lang, "placeBottomCenter")}</option>
+            <option value="bottom-right">{t(lang, "placeBottomRight")}</option>
+          </select>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "pageNumberFormat")}</span>
+          <select
+            value={pdfDraft.pageNumberFormat}
+            onchange={(event) => {
+              pdfDraft = {
+                ...pdfDraft,
+                pageNumberFormat: event.currentTarget.value as PageNumberFormat,
+              };
+            }}
+          >
+            <option value="plain">{t(lang, "formatPlain")}</option>
+            <option value="total">{t(lang, "formatTotal")}</option>
+            <option value="word">{t(lang, "formatWord")}</option>
+          </select>
+        </label>
+
+        <label class="pdf-check">
+          <input
+            type="checkbox"
+            checked={pdfDraft.hideHeaderFooterFirst}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, hideHeaderFooterFirst: event.currentTarget.checked };
+            }}
+          />
+          <span>{t(lang, "hideHeaderFooterFirst")}</span>
+        </label>
+
+        <label class="pdf-check">
+          <input
+            type="checkbox"
+            checked={pdfDraft.pageNumberFirst}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, pageNumberFirst: event.currentTarget.checked };
+            }}
+          />
+          <span>{t(lang, "pageNumberFirst")}</span>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "marginMm")}</span>
+          <input
+            type="number"
+            min="10"
+            max="30"
+            step="1"
+            value={pdfMarginDraft}
+            oninput={(event) => (pdfMarginDraft = event.currentTarget.value)}
+          />
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "fontPt")}</span>
+          <input
+            type="number"
+            min="9"
+            max="16"
+            step="1"
+            value={pdfFontDraft}
+            oninput={(event) => (pdfFontDraft = event.currentTarget.value)}
+          />
+        </label>
+
+        <label class="pdf-check">
+          <input
+            type="checkbox"
+            checked={pdfDraft.hideCheckboxes}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, hideCheckboxes: event.currentTarget.checked };
+            }}
+          />
+          <span>{t(lang, "hideCheckboxes")}</span>
+        </label>
+
+        <label class="pdf-check">
+          <input
+            type="checkbox"
+            checked={pdfDraft.hideCodeBlocks}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, hideCodeBlocks: event.currentTarget.checked };
+            }}
+          />
+          <span>{t(lang, "hideCodeBlocks")}</span>
+        </label>
+
+        <label class="pdf-field">
+          <span>{t(lang, "watermark")}</span>
+          <select
+            value={pdfDraft.watermark}
+            onchange={(event) => {
+              pdfDraft = { ...pdfDraft, watermark: event.currentTarget.value as Watermark };
+            }}
+          >
+            <option value="normal">{t(lang, "watermarkNormal")}</option>
+            <option value="faint">{t(lang, "watermarkFaint")}</option>
+            <option value="hidden">{t(lang, "watermarkHidden")}</option>
+          </select>
+        </label>
+
+        <p class="pdf-notice">{t(lang, "printNotice")}</p>
+
+        <div class="pdf-actions">
+          <button type="button" onclick={cancelPdf}>{t(lang, "cancel")}</button>
+          <button type="button" onclick={printPdf}>{t(lang, "print")}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </div>
 
-<div class="print-sheet preview" class:numbered={numberHeadings} bind:this={printSheet}></div>
+<div class="print-sheet preview" bind:this={printSheet}></div>
