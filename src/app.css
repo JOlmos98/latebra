@@ -318,6 +318,76 @@ body {
   flex: none;
 }
 
+.tab-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 12px 0;
+  overflow-x: auto;
+  background: var(--bar);
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-list {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  flex: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: 220px;
+  background: var(--button);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+}
+
+.tab.active {
+  background: var(--panel);
+}
+
+.tab-name,
+.tab-close {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 6px 8px;
+}
+
+.tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab.active .tab-name {
+  font-weight: 650;
+}
+
+.tab-close {
+  padding-left: 2px;
+  color: var(--text-muted);
+}
+
+.tab-add {
+  flex: none;
+  aspect-ratio: 1;
+  align-self: stretch;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: var(--button);
+  color: var(--text);
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+
 .workspace {
   display: flex;
   flex: 1;

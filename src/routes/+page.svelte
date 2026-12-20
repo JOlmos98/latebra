@@ -3,9 +3,9 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { mountEditor, replaceDocument, sampleNote } from "$lib/editor";
+  import { createEditorState, mountEditor, replaceDocument, sampleNote, showEditorState } from "$lib/editor";
   import { nextFontPercent } from "$lib/font-zoom";
-  import { askUnsaved, inApp, openNote, saveNoteAs, writeNote } from "$lib/files";
+  import { askUnsaved, inApp, noteAlreadyOpen, openNote, pickSaveNote, writeNote } from "$lib/files";
   import {
     applyNativeLanguage,
     languageChoices,
@@ -36,6 +36,7 @@
     savePdf,
   } from "$lib/pdf";
   import { renderPreview, toggleTaskLine } from "$lib/preview";
+  import { closeTab, createTab, findTabByPath, tabIsDirty, tabText, type Tab } from "$lib/tabs";
   import { lineForScrollTop, measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
   import {
     type ColorKey,
@@ -369,15 +370,17 @@
     numberHeadings = !numberHeadings;
   }
 
-  /** The open note. The sample starts clean, with no path, until it is edited. */
-  let note = $state({
-    text: sampleNote,
-    path: null as string | null,
-    dirty: false,
-  });
+  /** First tab. The sample starts clean, with no path, until it is edited. */
+  const firstTab = createTab(sampleNote, null);
 
-  /** Text last written, or the sample when nothing has been saved yet. */
-  let savedText = sampleNote;
+  /** Open documents. The sample starts as the only tab. */
+  let tabs = $state.raw<Tab[]>([firstTab]);
+
+  /** Tab shown in the editor, the preview, and the status bar. */
+  let activeId = $state(firstTab.id);
+
+  /** The tab the rest of the window acts on. */
+  let activeTab = $derived(tabs.find((tab) => tab.id === activeId) ?? tabs[0]);
 
   /** Set once a close has been accepted, so the next request does not ask again. */
   let closing = false;
@@ -411,72 +414,176 @@
     return `${name} — Latebra`;
   }
 
-  /** Record an edit. Dirty means the text is not what was last kept. */
-  function onEditorChange(next: string) {
-    note.text = next;
-    note.dirty = next !== savedText;
+  /** Replace one tab in the list so the tab bar sees the change. */
+  function writeTab(next: Tab) {
+    tabs = tabs.map((tab) => (tab.id === next.id ? next : tab));
   }
 
-  /** Show a note and start its undo history from that text. */
-  function showNote(text: string, path: string | null) {
-    savedText = text;
-    note.text = text;
-    note.path = path;
-    note.dirty = false;
+  /** Record an edit on the tab that is on screen. */
+  function onEditorChange(next: string) {
+    const tab = activeTab;
+    writeTab({
+      ...tab,
+      text: next,
+      dirty: tabIsDirty(next, tab.savedText),
+    });
+  }
+
+  /** Keep the editor state and both scrolls before leaving the active tab. */
+  function stashActive() {
+    const view = editorView;
+    const tab = activeTab;
+    if (!view || !tab) {
+      return;
+    }
+    writeTab({
+      ...tab,
+      text: view.state.doc.toString(),
+      dirty: tabIsDirty(view.state.doc.toString(), tab.savedText),
+      editorState: view.state,
+      editorScroll: view.scrollDOM.scrollTop,
+      previewScroll: previewPane?.scrollTop ?? tab.previewScroll,
+    });
+  }
+
+  /** Show a tab, restoring undo, cursor, and scroll when that tab has been open before. */
+  function showTab(tab: Tab) {
     const view = editorView;
     if (!view) {
       return;
     }
-    replaceDocument(view, text, onEditorChange);
+    if (tab.editorState) {
+      showEditorState(view, tab.editorState);
+    } else {
+      const state = createEditorState(tab.text, onEditorChange);
+      writeTab({ ...tab, editorState: state });
+      showEditorState(view, state);
+    }
+    previewHtml = renderPreview(tab.text);
+    view.scrollDOM.scrollTop = tab.editorScroll;
+    if (previewPane) {
+      previewPane.scrollTop = tab.previewScroll;
+    }
     view.focus();
   }
 
-  /** Write to the current path, or ask for one when the note has none. */
+  /** Switch to another open tab. */
+  function activateTab(id: string) {
+    if (id === activeId) {
+      return;
+    }
+    stashActive();
+    activeId = id;
+    const tab = tabs.find((item) => item.id === id);
+    if (!tab) {
+      return;
+    }
+    showTab(tab);
+  }
+
+  /** Replace the active tab and start its undo history from that text. */
+  function showNote(text: string, path: string | null) {
+    const tab = activeTab;
+    const kept = tabText(text);
+    writeTab({
+      ...tab,
+      path,
+      text: kept,
+      savedText: kept,
+      dirty: false,
+      editorState: null,
+      editorScroll: 0,
+      previewScroll: 0,
+    });
+    const view = editorView;
+    if (!view) {
+      return;
+    }
+    replaceDocument(view, kept, onEditorChange);
+    previewHtml = renderPreview(kept);
+    view.focus();
+  }
+
+  /** Record a successful write on the tab that was saved, even if another tab is now visible. */
+  function markSaved(id: string, text: string, path: string | null) {
+    const current = tabs.find((item) => item.id === id);
+    if (!current) {
+      return;
+    }
+    writeTab({
+      ...current,
+      path,
+      savedText: text,
+      dirty: tabIsDirty(current.text, text),
+    });
+  }
+
+  /** Write the active tab to its path, or ask for one when it has none. */
   async function saveCurrent(): Promise<boolean> {
     if (!inApp()) {
       return false;
     }
-    if (!note.path) {
+    const tab = activeTab;
+    if (!tab.path) {
       return saveAsCurrent();
     }
-    const text = note.text;
+    const id = tab.id;
+    const path = tab.path;
+    const text = tab.text;
     try {
-      await writeNote(note.path, text);
+      await writeNote(path, text);
     } catch {
       return false;
     }
-    savedText = text;
-    note.dirty = note.text !== savedText;
+    markSaved(id, text, path);
     return true;
   }
 
-  /** Ask for a path and write. Cancel leaves the note as it is. */
+  /** Ask for a path and write. A path already open in another tab is left alone. */
   async function saveAsCurrent(): Promise<boolean> {
     if (!inApp()) {
       return false;
     }
-    const text = note.text;
+    const tab = activeTab;
+    const id = tab.id;
+    const text = tab.text;
     let path: string | null;
     try {
-      path = await saveNoteAs(text, suggestedFileName(note.path));
+      path = await pickSaveNote(suggestedFileName(tab.path));
     } catch {
       return false;
     }
     if (!path) {
       return false;
     }
-    note.path = path;
-    savedText = text;
-    note.dirty = note.text !== savedText;
+    const taken = findTabByPath(tabs, path);
+    if (taken && taken.id !== id) {
+      try {
+        await noteAlreadyOpen();
+      } catch {
+        return false;
+      }
+      return false;
+    }
+    try {
+      await writeNote(path, text);
+    } catch {
+      return false;
+    }
+    markSaved(id, text, path);
     return true;
   }
 
-  /** True when the open note may be replaced. Reset calls this before the sample. */
-  async function confirmReplace(): Promise<boolean> {
-    if (!note.dirty) {
+  /** True when the active tab may be replaced or closed. */
+  async function confirmActive(): Promise<boolean> {
+    const tab = activeTab;
+    if (!tab.dirty) {
       return true;
     }
-    const choice = await askUnsaved(noteName(note.path));
+    if (!inApp()) {
+      return true;
+    }
+    const choice = await askUnsaved(noteName(tab.path));
     if (choice === "cancel") {
       return false;
     }
@@ -486,25 +593,21 @@
     return saveCurrent();
   }
 
-  /** Blank note. Asks first when the current text is unsaved. */
-  async function newNote() {
+  /** New untitled tab with the sample notebook. The current tab stays open. */
+  function newNote() {
     if (!inApp()) {
       return;
     }
-    const allowed = await confirmReplace();
-    if (!allowed) {
-      return;
-    }
-    showNote("", null);
+    stashActive();
+    const tab = createTab(sampleNote, null);
+    tabs = [...tabs, tab];
+    activeId = tab.id;
+    showTab(tab);
   }
 
-  /** Open a file. Asks first when the current text is unsaved. */
+  /** Open a file in a new tab, or focus the tab that already has it. */
   async function openFile() {
     if (!inApp()) {
-      return;
-    }
-    const allowed = await confirmReplace();
-    if (!allowed) {
       return;
     }
     let opened: Awaited<ReturnType<typeof openNote>>;
@@ -516,13 +619,53 @@
     if (!opened) {
       return;
     }
-    showNote(opened.text, opened.path);
+    const existing = findTabByPath(tabs, opened.path);
+    if (existing) {
+      activateTab(existing.id);
+      return;
+    }
+    stashActive();
+    const tab = createTab(opened.text, opened.path);
+    tabs = [...tabs, tab];
+    activeId = tab.id;
+    showTab(tab);
+  }
+
+  /** Close one tab. The last tab becomes a blank one. */
+  async function closeTabById(id: string) {
+    if (id !== activeId) {
+      activateTab(id);
+    }
+    const allowed = await confirmActive();
+    if (!allowed) {
+      return;
+    }
+    const closed = closeTab(tabs, id);
+    tabs = closed.tabs;
+    activeId = closed.activeId;
+    const tab = tabs.find((item) => item.id === activeId) ?? tabs[0];
+    showTab(tab);
+  }
+
+  /** Ask about every dirty tab, left to right. Cancel leaves the window open on the tab that was showing. */
+  async function confirmCloseWindow(): Promise<boolean> {
+    const returnId = activeId;
+    const dirtyIds = tabs.filter((tab) => tab.dirty).map((tab) => tab.id);
+    for (const id of dirtyIds) {
+      activateTab(id);
+      const allowed = await confirmActive();
+      if (!allowed) {
+        activateTab(returnId);
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Run the File menu item that matches the id from Rust. */
   function runMenu(id: string) {
     if (id === "new") {
-      void newNote();
+      newNote();
       return;
     }
     if (id === "open") {
@@ -546,7 +689,7 @@
 
   /** Copy the open Markdown. A failed clipboard leaves the button as Copy. */
   function copyMarkdown() {
-    navigator.clipboard.writeText(note.text).then(
+    navigator.clipboard.writeText(activeTab.text).then(
       () => {
         copied = true;
         if (copyTimer !== undefined) {
@@ -568,7 +711,7 @@
     if (!inApp()) {
       return;
     }
-    const allowed = await confirmReplace();
+    const allowed = await confirmActive();
     if (!allowed) {
       return;
     }
@@ -588,7 +731,7 @@
       return;
     }
 
-    const view = mountEditor(parent, sampleNote, onEditorChange);
+    const view = mountEditor(parent, firstTab.text, onEditorChange);
     editorView = view;
     view.focus();
 
@@ -620,6 +763,11 @@
   /** Ctrl plus, minus, and zero. Capture so the WebView does not zoom the whole window. */
   $effect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "w") {
+        event.preventDefault();
+        void closeTabById(activeId);
+        return;
+      }
       const next = nextFontPercent(fontPercent, event);
       if (next === null) {
         return;
@@ -652,7 +800,7 @@
           return;
         }
         event.preventDefault();
-        const allowed = await confirmReplace();
+        const allowed = await confirmCloseWindow();
         if (!allowed) {
           return;
         }
@@ -693,7 +841,7 @@
     if (!inApp()) {
       return;
     }
-    const title = windowTitle(noteName(note.path), note.dirty);
+    const title = windowTitle(noteName(activeTab.path), activeTab.dirty);
     void getCurrentWindow().setTitle(title);
   });
 
@@ -822,7 +970,7 @@
   The sheet is filled in this click so the dialog is not a debounce behind.
   */
   function exportPdf(file: PdfFile, docName: string) {
-    const html = renderPreview(note.text);
+    const html = renderPreview(activeTab.text);
     previewHtml = html;
     const sheet = printSheet;
     if (sheet) {
@@ -841,7 +989,7 @@
     themeOpen = false;
     langOpen = false;
     pdfDraft = { ...pdfSettings };
-    pdfDocName = documentTitle(note.path, t(lang, "untitled"));
+    pdfDocName = documentTitle(activeTab.path, t(lang, "untitled"));
     pdfColorDraft = null;
     pdfMarginDraft = String(pdfSettings.marginMm);
     pdfFontDraft = String(pdfSettings.fontPt);
@@ -1049,7 +1197,7 @@
   });
 
   $effect(() => {
-    const source = note.text;
+    const source = activeTab.text;
     const handle = setTimeout(() => {
       previewHtml = renderPreview(source);
     }, 150);
@@ -1224,7 +1372,7 @@
           type="button"
           onclick={() => {
             fileOpen = false;
-            void newNote();
+            newNote();
           }}
         >
           {t(lang, "new")}
@@ -1361,6 +1509,40 @@
     {/if}
   </header>
 
+  <div class="tab-bar">
+    <div class="tab-list" role="tablist" aria-label={t(lang, "openTabs")}>
+      {#each tabs as tab (tab.id)}
+        <div class="tab" class:active={tab.id === activeId} role="presentation">
+          <button
+            type="button"
+            class="tab-name"
+            role="tab"
+            aria-selected={tab.id === activeId}
+            onclick={() => activateTab(tab.id)}
+          >
+            {#if tab.dirty}*{/if}{noteName(tab.path)}
+          </button>
+          <button
+            type="button"
+            class="tab-close"
+            aria-label={t(lang, "closeTab")}
+            onclick={() => void closeTabById(tab.id)}
+          >
+            ×
+          </button>
+        </div>
+      {/each}
+    </div>
+    <button
+      type="button"
+      class="tab-add"
+      aria-label={t(lang, "newTab")}
+      onclick={() => newNote()}
+    >
+      +
+    </button>
+  </div>
+
   <main class="workspace">
     <section
       class="pane editor-pane"
@@ -1395,7 +1577,7 @@
   </main>
 
   <footer class="status">
-    <span class="status-note">{noteName(note.path)} · {note.dirty ? t(lang, "unsaved") : t(lang, "saved")} · UTF-8</span>
+    <span class="status-note">{noteName(activeTab.path)} · {activeTab.dirty ? t(lang, "unsaved") : t(lang, "saved")} · UTF-8</span>
     <span class="status-version">{version}</span>
   </footer>
 

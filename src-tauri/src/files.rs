@@ -47,26 +47,26 @@ fn write_note_sync(app: AppHandle, path: String, text: String) -> Result<(), Str
     write_or_warn(&app, Path::new(&path), &text)
 }
 
-/// Ask where to save, then write. Cancel returns `None` and leaves the note alone.
+/// Ask where to save. Cancel returns `None`. The file is not written yet.
 #[tauri::command]
-pub async fn save_note_as(
-    app: AppHandle,
-    text: String,
-    suggested_name: String,
-) -> Result<Option<String>, String> {
-    run_dialog(move || save_note_as_sync(app, text, suggested_name)).await?
+pub async fn pick_save_note(app: AppHandle, suggested_name: String) -> Result<Option<String>, String> {
+    run_dialog(move || pick_save_note_sync(app, suggested_name)).await?
 }
 
-fn save_note_as_sync(
-    app: AppHandle,
-    text: String,
-    suggested_name: String,
-) -> Result<Option<String>, String> {
+fn pick_save_note_sync(app: AppHandle, suggested_name: String) -> Result<Option<String>, String> {
     let Some(path) = pick_save_path(&app, &suggested_name) else {
         return Ok(None);
     };
-    write_or_warn(&app, &path, &text)?;
     Ok(Some(path_text(&path)?))
+}
+
+/// Tell the person this path is already open in another tab. The file is not written.
+#[tauri::command]
+pub async fn note_already_open(app: AppHandle) -> Result<(), String> {
+    run_dialog(move || {
+        show_error(&app, &i18n::already_open());
+    })
+    .await
 }
 
 /// Yes saves, No discards, Cancel stays. The buttons are the system's own.

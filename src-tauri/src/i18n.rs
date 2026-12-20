@@ -90,6 +90,14 @@ pub fn save_changes(name: &str) -> String {
     }
 }
 
+pub fn already_open() -> String {
+    match language() {
+        "es" => "Ese archivo ya está abierto en otra pestaña.".to_string(),
+        "fr" => "Ce fichier est déjà ouvert dans un autre onglet.".to_string(),
+        _ => "That file is already open in another tab.".to_string(),
+    }
+}
+
 pub fn could_not_save(err: &std::io::Error) -> String {
     match language() {
         "es" => format!("No se pudo guardar el archivo. {err}"),

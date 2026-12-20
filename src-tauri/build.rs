@@ -4,7 +4,8 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "open_note",
                 "write_note",
-                "save_note_as",
+                "pick_save_note",
+                "note_already_open",
                 "ask_unsaved",
                 "load_themes",
                 "save_themes",
