@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "latebra"
-version = "0.1.0"
+version = "0.1.11"
 dependencies = [
  "serde",
  "serde_json",
