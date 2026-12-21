@@ -37,7 +37,7 @@
   } from "$lib/pdf";
   import { renderPreview, toggleTaskLine } from "$lib/preview";
   import { closeTab, createTab, findTabByPath, tabIsDirty, tabText, type Tab } from "$lib/tabs";
-  import { lineForScrollTop, measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
+  import { measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
   import {
     type ColorKey,
     type CustomTheme,
@@ -351,14 +351,11 @@
     persistThemes();
   }
 
-  /** Both panes follow each other. Starts on. Not saved. */
+  /** Editor scroll moves the preview. Starts on. Not saved. */
   let syncScroll = $state(true);
 
   /** Number preview headings. Starts off. Not saved. */
   let numberHeadings = $state(false);
-
-  /** Set while one pane writes the other's scroll, so the two do not chase. */
-  let applying: "editor" | "preview" | null = null;
 
   /** Turn synced scrolling on or off for this visit. */
   function toggleSyncScroll() {
@@ -736,9 +733,6 @@
     view.focus();
 
     const followEditor = () => {
-      if (applying) {
-        return;
-      }
       alignPreview(previewHtml);
     };
     view.scrollDOM.addEventListener("scroll", followEditor);
@@ -1078,90 +1072,14 @@
       return;
     }
     if (rendered.trim() === "") {
-      writePreviewScroll(pane, 0);
+      pane.scrollTop = 0;
       return;
     }
     const line = editorTopLine(view);
     const blocks = measurePreviewBlocks(preview, pane);
     const maxScroll = pane.scrollHeight - pane.clientHeight;
-    writePreviewScroll(pane, scrollTopForLine(line, blocks, maxScroll));
+    pane.scrollTop = scrollTopForLine(line, blocks, maxScroll);
   }
-
-  /** Move the editor scroll to the preview's top line. The cursor stays put. */
-  function alignEditor() {
-    if (!syncScroll || mode !== "split") {
-      return;
-    }
-    const view = editorView;
-    const pane = previewPane;
-    const preview = previewNode;
-    if (!view || !pane || !preview) {
-      return;
-    }
-    if (previewHtml.trim() === "") {
-      writeEditorScroll(view, 0);
-      return;
-    }
-    const blocks = measurePreviewBlocks(preview, pane);
-    const line = lineForScrollTop(pane.scrollTop, blocks);
-    writeEditorScroll(view, editorScrollTopForLine(view, line));
-  }
-
-  /** Preview scroll from the editor. The flag drops the echo. */
-  function writePreviewScroll(pane: HTMLElement, top: number) {
-    applying = "preview";
-    pane.scrollTop = top;
-    applying = null;
-  }
-
-  /** Editor scroll from the preview. scrollTop does not move the selection. */
-  function writeEditorScroll(view: EditorView, top: number) {
-    applying = "editor";
-    view.scrollDOM.scrollTop = top;
-    applying = null;
-  }
-
-  /**
-  Scroll offset that puts `line` at the top of the editor.
-  The inverse of editorTopLine. The end of a long note cannot reach the top.
-  */
-  function editorScrollTopForLine(view: EditorView, line: number): number {
-    const doc = view.state.doc;
-    let safeLine = line;
-    if (safeLine < 1) {
-      safeLine = 1;
-    }
-    if (safeLine > doc.lines) {
-      safeLine = doc.lines;
-    }
-    const block = view.lineBlockAt(doc.line(safeLine).from);
-    const offset = block.top + view.documentPadding.top;
-    const maxScroll = view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight;
-    if (offset < 0 || maxScroll < 0) {
-      return 0;
-    }
-    if (offset > maxScroll) {
-      return maxScroll;
-    }
-    return offset;
-  }
-
-  $effect(() => {
-    const pane = previewPane;
-    if (!pane) {
-      return;
-    }
-    const followPreview = () => {
-      if (applying) {
-        return;
-      }
-      alignEditor();
-    };
-    pane.addEventListener("scroll", followPreview);
-    return () => {
-      pane.removeEventListener("scroll", followPreview);
-    };
-  });
 
   $effect(() => {
     if (!syncScroll || mode !== "split") {
