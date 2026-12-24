@@ -4,10 +4,15 @@ import "katex/dist/katex.min.css";
 import hljs from "highlight.js/lib/common";
 import MarkdownIt, { type Env, type StateBlock, type StateCore, type StateInline, type Token } from "markdown-it";
 import taskLists from "markdown-it-task-lists";
+import { parseChart } from "$lib/charts";
 
 /** Marks a formula slot. The real KaTeX HTML is written in after DOMPurify. */
 const slotOpen = "\uE000";
 const slotClose = "\uE001";
+
+/** Marks a chart slot. The canvas HTML is written in after DOMPurify. */
+const chartSlotOpen = "\uE002";
+const chartSlotClose = "\uE003";
 
 /** The only raw HTML the task-list plugin is allowed to emit. */
 const taskCheckbox = '<input class="task-list-item-checkbox"type="checkbox">';
@@ -403,6 +408,134 @@ function fillFormulaSlots(html: string, slots: string[]): string {
   });
 }
 
+/** The list renderPreview created, where chart HTML waits out the sanitizer. */
+function chartSlots(env: Env | undefined): string[] | null {
+  const slots = env?.chartSlots;
+  if (!Array.isArray(slots)) {
+    return null;
+  }
+  return slots as string[];
+}
+
+/** Store chart HTML and return the marker that survives sanitizing. */
+function chartMarker(env: Env | undefined, html: string): string {
+  const slots = chartSlots(env);
+  if (!slots) {
+    return html;
+  }
+  const id = slots.length;
+  slots.push(html);
+  return `${chartSlotOpen}${id}${chartSlotClose}`;
+}
+
+/** Put each stored chart back into its marker. */
+function fillChartSlots(html: string, slots: string[]): string {
+  const pattern = new RegExp(`${chartSlotOpen}(\\d+)${chartSlotClose}`, "g");
+  return html.replace(pattern, (_match, id: string) => {
+    const slot = slots[Number(id)];
+    if (slot === undefined) {
+      return "";
+    }
+    return slot;
+  });
+}
+
+/** Language name of a fence, or empty when the fence has none. */
+function fenceLanguage(info: string): string {
+  const trimmed = info.trim();
+  if (trimmed === "") {
+    return "";
+  }
+  return trimmed.split(/\s+/)[0] ?? "";
+}
+
+/** data-line attributes already stored on the fence token. */
+function lineAttrs(token: Token): string {
+  const start = token.attrGet("data-line");
+  const end = token.attrGet("data-line-end");
+  if (start === null || end === null) {
+    return "";
+  }
+  return ` data-line="${escapeHtml(String(start))}" data-line-end="${escapeHtml(String(end))}"`;
+}
+
+/**
+A ```chart fence.
+Valid JSON becomes a canvas slot. Broken JSON becomes an error slot, like a rejected formula.
+*/
+function renderChartFence(token: Token, env: Env | undefined): string {
+  const source = token.content;
+  const attrs = lineAttrs(token);
+  if (!parseChart(source)) {
+    return chartMarker(
+      env,
+      `<div class="chart-error"${attrs}>${escapeHtml(source)}</div>\n`,
+    );
+  }
+  return chartMarker(
+    env,
+    `<div class="chart-block"${attrs}><canvas></canvas><pre class="chart-source">${escapeHtml(source)}</pre></div>\n`,
+  );
+}
+
+/** Closing `==` on this same line. A backslash hides the next character. */
+function findMarkCloser(src: string, from: number, max: number): number {
+  let pos = from;
+  while (pos < max) {
+    const code = src.charCodeAt(pos);
+    if (code === 0x0a) {
+      return -1;
+    }
+    if (code === 0x5c) {
+      pos += 2;
+      continue;
+    }
+    if (code === 0x3d && pos + 1 < max && src.charCodeAt(pos + 1) === 0x3d) {
+      return pos;
+    }
+    pos += 1;
+  }
+  return -1;
+}
+
+/**
+Inline `==text==`.
+Runs after backticks and math, so code and formulas keep their own markers.
+Inner Markdown is parsed again, so `==**negrita**==` still bolds.
+*/
+function markInline(state: StateInline, silent: boolean): boolean {
+  const start = state.pos;
+  const max = state.posMax;
+  if (state.src.charCodeAt(start) !== 0x3d || start + 1 >= max || state.src.charCodeAt(start + 1) !== 0x3d) {
+    return false;
+  }
+  if (start + 2 < max && state.src.charCodeAt(start + 2) === 0x3d) {
+    return false;
+  }
+
+  const close = findMarkCloser(state.src, start + 2, max);
+  if (close < 0 || close === start + 2) {
+    return false;
+  }
+  if (close + 2 < max && state.src.charCodeAt(close + 2) === 0x3d) {
+    return false;
+  }
+
+  if (!silent) {
+    const open = state.push("mark_open", "mark", 1);
+    open.markup = "==";
+    const oldMax = state.posMax;
+    state.pos = start + 2;
+    state.posMax = close;
+    state.md.inline.tokenize(state);
+    state.posMax = oldMax;
+    const closeToken = state.push("mark_close", "mark", -1);
+    closeToken.markup = "==";
+  }
+  state.pos = close + 2;
+  return true;
+}
+
 const markdown = new MarkdownIt({
   html: false,
   // A single Enter is a line break. Blank lines are kept by preserveBlankLines.
@@ -413,8 +546,21 @@ const markdown = new MarkdownIt({
 markdown.use(taskLists, { enabled: true });
 markdown.block.ruler.after("fence", "math_block", mathBlock);
 markdown.inline.ruler.after("backticks", "math_inline", mathInline);
+markdown.inline.ruler.after("math_inline", "mark_inline", markInline);
 preserveBlankLines(markdown);
 rememberSourceLines(markdown);
+
+const defaultFence = markdown.renderer.rules.fence;
+markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
+  const token = tokens[index];
+  if (fenceLanguage(token.info) === "chart") {
+    return renderChartFence(token, env);
+  }
+  if (defaultFence) {
+    return defaultFence(tokens, index, options, env, self);
+  }
+  return self.renderToken(tokens, index, options);
+};
 
 markdown.renderer.rules.math_block = (tokens, index, _options, env, self) => {
   const token = tokens[index];
@@ -501,17 +647,22 @@ export function toggleTaskLine(source: string, line: number): string | null {
 /** Turn Markdown into sanitized HTML for the preview pane. */
 export function renderPreview(source: string): string {
   installSanitizeHooks();
-  const env: Env = { mathSlots: [] };
+  const env: Env = { mathSlots: [], chartSlots: [] };
   const html = markdown.render(source, env);
   const clean = DOMPurify.sanitize(html, {
     ADD_TAGS: ["input"],
     ADD_ATTR: ["checked", "type", "class"],
   });
-  const slots = formulaSlots(env);
-  if (!slots) {
-    return clean;
+  const formulas = formulaSlots(env);
+  const charts = chartSlots(env);
+  let filled = clean;
+  if (formulas) {
+    filled = fillFormulaSlots(filled, formulas);
   }
-  return fillFormulaSlots(clean, slots);
+  if (charts) {
+    filled = fillChartSlots(filled, charts);
+  }
+  return filled;
 }
 
 /** Fail at startup in dev if blank lines collapse again. */
@@ -592,8 +743,47 @@ function assertToggle(source: string, line: number, expected: string | null, lab
   }
 }
 
+/** Fail at startup in dev if chart fences or == marks skip the preview. */
+function checkChartsAndMarks(): void {
+  const chart = [
+    "```chart",
+    '{ "type": "bar", "data": { "labels": ["A"], "datasets": [{ "data": [1] }] } }',
+    "```",
+  ].join("\n");
+  assertPreview(chart, ["chart-block", "canvas", "data-line"], ["chart-error"], "a valid chart fence");
+
+  const broken = ["```chart", "{ nope", "```"].join("\n");
+  assertPreview(broken, ["chart-error"], ["chart-block"], "broken chart JSON");
+
+  const otherFence = [
+    "```json",
+    '{ "type": "bar", "data": { "labels": ["A"], "datasets": [{ "data": [1] }] } }',
+    "```",
+  ].join("\n");
+  assertPreview(otherFence, [], ["chart-block"], "a json fence stays code");
+
+  assertPreview("==hola==", ["<mark>", "hola"], [], "a marked word");
+  assertPreview("`==hola==`", [], ["<mark>"], "a mark inside inline code");
+  assertPreview("==**hola**==", ["<mark>", "<strong>"], [], "bold inside a mark");
+}
+
+function assertPreview(source: string, includes: string[], excludes: string[], label: string): void {
+  const html = renderPreview(source);
+  for (const piece of includes) {
+    if (!html.includes(piece)) {
+      throw new Error(`preview failed: ${label} (missing ${piece})`);
+    }
+  }
+  for (const piece of excludes) {
+    if (html.includes(piece)) {
+      throw new Error(`preview failed: ${label} (unexpected ${piece})`);
+    }
+  }
+}
+
 if (import.meta.env.DEV && typeof window !== "undefined") {
   checkBlankLines();
   checkMath();
   checkTaskToggle();
+  checkChartsAndMarks();
 }

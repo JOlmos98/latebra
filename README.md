@@ -9,7 +9,7 @@ La versión de Windows es la que se publica ahora. El instalador para Linux qued
 - Crear, abrir y guardar `.md`, `.markdown` y `.txt`.
 - Varias notas abiertas en pestañas.
 - Modos editor, preview y split, con el ancho del editor ajustable.
-- Vista previa en vivo, con resaltado de código, casillas de tareas y fórmulas LaTeX.
+- Vista previa en vivo, con resaltado de código, casillas de tareas, fórmulas LaTeX, subrayado `==así==` y gráficos en un bloque `chart`.
 - Sync scroll: en split, el editor mueve la preview.
 - Numerar títulos en la preview.
 - Temas claro, oscuro y Latebra, más temas propios.

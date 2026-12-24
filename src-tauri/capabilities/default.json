@@ -18,6 +18,8 @@
     "allow-load-pdf",
     "allow-save-pdf",
     "allow-print-note",
+    "allow-load-settings",
+    "allow-save-settings",
     "allow-set-language"
   ]
 }

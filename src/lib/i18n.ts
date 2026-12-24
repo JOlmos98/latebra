@@ -21,6 +21,9 @@ const en = {
   copied: "Copied!",
   exportPdf: "Export PDF",
   reset: "Reset",
+  settings: "Settings",
+  close: "Close",
+  marginX: "Side margin (px)",
   theme: "Theme",
   delete: "Delete",
   name: "Name",
@@ -95,6 +98,9 @@ const es: Record<MessageKey, string> = {
   copied: "¡Copiado!",
   exportPdf: "Exportar PDF",
   reset: "Restablecer",
+  settings: "Configuración",
+  close: "Cerrar",
+  marginX: "Margen lateral (px)",
   theme: "Tema",
   delete: "Eliminar",
   name: "Nombre",
@@ -167,6 +173,9 @@ const fr: Record<MessageKey, string> = {
   copied: "Copié !",
   exportPdf: "Exporter PDF",
   reset: "Réinitialiser",
+  settings: "Paramètres",
+  close: "Fermer",
+  marginX: "Marge latérale (px)",
   theme: "Thème",
   delete: "Supprimer",
   name: "Nom",
@@ -279,7 +288,7 @@ export function t(lang: Lang, key: MessageKey): string {
   return tables[lang][key];
 }
 
-/** Rebuild the native menu and dialogs. Outside the app this does nothing. */
+/** Store the language for the native dialogs. Outside the app this does nothing. */
 export function applyNativeLanguage(lang: Lang): void {
   if (!inApp()) {
     return;

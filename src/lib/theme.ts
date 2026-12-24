@@ -37,9 +37,19 @@ export const colorFields = [
 
 export type ColorKey = (typeof colorFields)[number]["key"];
 
-/** #RRGGBB, or rgb(r, g, b) with channels up to 255. Anything else is null. */
+/** #RGB, #RRGGBB, or rgb(r, g, b) with channels up to 255. Anything else is null. */
 export function parseColor(value: string): string | null {
   const text = value.trim();
+  const short = /^#([0-9a-fA-F]{3})$/.exec(text);
+  if (short) {
+    const digits = short[1]
+      .split("")
+      .map((digit) => `${digit}${digit}`)
+      .join("")
+      .toUpperCase();
+    return `#${digits}`;
+  }
+
   const hex = /^#([0-9a-fA-F]{6})$/.exec(text);
   if (hex) {
     return `#${hex[1].toUpperCase()}`;
@@ -204,4 +214,21 @@ export function saveThemes(file: ThemesFile): Promise<void> {
     return Promise.resolve();
   }
   return invoke("save_themes", { themes: file });
+}
+
+/** Fail at startup in dev if a short hex from the stylesheet is rejected. */
+function checkParseColor(): void {
+  if (parseColor("#fff") !== "#FFFFFF") {
+    throw new Error("parse color failed: #fff should expand to #FFFFFF");
+  }
+  if (parseColor("#ffffff") !== "#FFFFFF") {
+    throw new Error("parse color failed: #ffffff should stay #FFFFFF");
+  }
+  if (parseColor("rgb(255, 255, 255)") !== "#FFFFFF") {
+    throw new Error("parse color failed: rgb(255, 255, 255) should become #FFFFFF");
+  }
+}
+
+if (import.meta.env.DEV) {
+  checkParseColor();
 }
