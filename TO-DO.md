@@ -28,4 +28,3 @@
 - Publicar a HTML o a un sitio
 - Colaboración en tiempo real
 - App móvil
-- Instalador de Linux, por ahora
