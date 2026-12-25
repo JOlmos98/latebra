@@ -1,0 +1,213 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || github.sha }}
+          fetch-depth: 1
+
+      - id: check
+        name: Decidir si hay que crear la release
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version="$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'])")"
+          tag="v${version}"
+          sha="$(git rev-parse HEAD)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "Lanzamiento manual: se recompila ${tag}."
+            exit 0
+          fi
+
+          previous=""
+          if [ -n "${BEFORE}" ] && [ "${BEFORE}" != "0000000000000000000000000000000000000000" ]; then
+            git fetch --no-tags --depth=1 origin "${BEFORE}"
+            previous="$(git show "${BEFORE}:src-tauri/tauri.conf.json" | python3 -c "import json,sys; print(json.load(sys.stdin)['version'])")"
+          fi
+
+          if [ "${version}" = "${previous}" ]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "La versión ${version} no ha cambiado. No se crea release."
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "La versión pasó de ${previous:-ninguna} a ${version}."
+          fi
+
+  windows:
+    needs: decide
+    if: needs.decide.outputs.should_release == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Instalar Yarn
+        run: npm install -g yarn@1.22.22
+
+      - name: Instalar dependencias
+        run: yarn install --frozen-lockfile
+
+      - name: Compilar instaladores de Windows
+        run: yarn tauri build
+
+      - name: Reunir instaladores de Windows
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/release/bundle/nsis/*.exe)
+          msi=(src-tauri/target/release/bundle/msi/*.msi)
+          if [ ${#exe[@]} -eq 0 ] || [ ${#msi[@]} -eq 0 ]; then
+            echo "Faltan el instalador NSIS o el MSI."
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${exe[@]}" "${msi[@]}" dist/
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installers
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    needs: decide
+    if: needs.decide.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Instalar dependencias del sistema
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            curl \
+            file \
+            git \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            pkg-config \
+            rpm \
+            wget
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Instalar Yarn
+        run: npm install -g yarn@1.22.22
+
+      - name: Instalar Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "${HOME}/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Instalar dependencias
+        run: yarn install --frozen-lockfile
+
+      - name: Compilar instaladores de Linux
+        run: yarn tauri build
+
+      - name: Reunir instaladores de Linux
+        run: |
+          shopt -s nullglob
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          rpm=(src-tauri/target/release/bundle/rpm/*.rpm)
+          pacman=(src-tauri/target/release/bundle/pacman/*.tar.gz)
+          if [ ${#deb[@]} -eq 0 ] || [ ${#appimage[@]} -eq 0 ] || [ ${#rpm[@]} -eq 0 ] || [ ${#pacman[@]} -eq 0 ]; then
+            echo "Falta algún instalador de Linux."
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${deb[@]}" "${appimage[@]}" "${rpm[@]}" "${pacman[@]}" dist/
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-installers
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    needs: [decide, windows, linux]
+    if: needs.decide.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Crear o actualizar el borrador
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          ls -l dist
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+            if [ "$draft" != "true" ]; then
+              echo "La release ${TAG} ya está publicada. No se modifica."
+              exit 1
+            fi
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            echo "Borrador ${TAG} actualizado. Título y cuerpo se quedan como estaban."
+          else
+            gh release create "$TAG" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --generate-notes \
+              --title "$VERSION" \
+              --target "$SHA"
+            echo "Borrador ${TAG} creado."
+          fi

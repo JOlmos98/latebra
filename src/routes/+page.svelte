@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { EditorView } from "@codemirror/view";
-  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { createEditorState, mountEditor, replaceDocument, sampleNote, showEditorState } from "$lib/editor";
@@ -35,7 +35,25 @@
     resolveHeader,
     savePdf,
   } from "$lib/pdf";
+  import { destroyCharts, mountCharts, paperChartColors } from "$lib/charts";
   import { renderPreview, toggleTaskLine } from "$lib/preview";
+  import {
+    clampMarginX,
+    defaultSettings,
+    loadSettings,
+    maxMarginX,
+    minMarginX,
+    saveSettings,
+    type SettingsFile,
+  } from "$lib/settings";
+  import IconFilePlus from "~icons/tabler/file-plus";
+  import IconFolderOpen from "~icons/tabler/folder-open";
+  import IconDeviceFloppy from "~icons/tabler/device-floppy";
+  import IconFileExport from "~icons/tabler/file-export";
+  import IconCopy from "~icons/tabler/copy";
+  import IconFileTypePdf from "~icons/tabler/file-type-pdf";
+  import IconRestore from "~icons/tabler/restore";
+  import IconSettings from "~icons/tabler/settings";
   import { closeTab, createTab, findTabByPath, tabIsDirty, tabText, type Tab } from "$lib/tabs";
   import { measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
   import {
@@ -178,6 +196,18 @@
 
   /** Font size text before Print. */
   let pdfFontDraft = $state("12");
+
+  /** Saved window settings. Defaults until settings.json is read. */
+  let settings = $state<SettingsFile>({ ...defaultSettings });
+
+  /** True after a local settings change, so a late load does not overwrite it. */
+  let settingsTouched = false;
+
+  /** Settings dialog. Starts closed. */
+  let settingsOpen = $state(false);
+
+  /** Margin text in the settings dialog. */
+  let marginXDraft = $state(String(defaultSettings.marginX));
 
   /** Built-in Light and Dark follow the UI language. Other names stay as stored. */
   function themeLabel(name: string): string {
@@ -659,25 +689,6 @@
     return true;
   }
 
-  /** Run the File menu item that matches the id from Rust. */
-  function runMenu(id: string) {
-    if (id === "new") {
-      newNote();
-      return;
-    }
-    if (id === "open") {
-      void openFile();
-      return;
-    }
-    if (id === "save") {
-      void saveCurrent();
-      return;
-    }
-    if (id === "save-as") {
-      void saveAsCurrent();
-    }
-  }
-
   /** True for a second after the Markdown is on the clipboard. */
   let copied = $state(false);
 
@@ -754,13 +765,31 @@
   /** Shared editor and preview font, as a percent of 15px. Starts at 100. Not saved. */
   let fontPercent = $state(100);
 
-  /** Ctrl plus, minus, and zero. Capture so the WebView does not zoom the whole window. */
+  /** File shortcuts, Ctrl+W, and zoom. Capture so the editor and the WebView do not eat them. */
   $effect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "w") {
-        event.preventDefault();
-        void closeTabById(activeId);
-        return;
+      if (event.ctrlKey || event.metaKey) {
+        const key = event.key.toLowerCase();
+        if (key === "n") {
+          event.preventDefault();
+          newNote();
+          return;
+        }
+        if (key === "o") {
+          event.preventDefault();
+          void openFile();
+          return;
+        }
+        if (key === "s") {
+          event.preventDefault();
+          void saveCurrent();
+          return;
+        }
+        if (key === "w") {
+          event.preventDefault();
+          void closeTabById(activeId);
+          return;
+        }
       }
       const next = nextFontPercent(fontPercent, event);
       if (next === null) {
@@ -785,7 +814,6 @@
     }
     let alive = true;
     let stopClose: (() => void) | undefined;
-    let stopMenu: (() => void) | undefined;
     const appWindow = getCurrentWindow();
 
     appWindow
@@ -809,20 +837,9 @@
         stopClose = stop;
       });
 
-    listen<string>("menu-file", (event) => {
-      runMenu(event.payload);
-    }).then((stop) => {
-      if (!alive) {
-        stop();
-        return;
-      }
-      stopMenu = stop;
-    });
-
     return () => {
       alive = false;
       stopClose?.();
-      stopMenu?.();
     };
   });
 
@@ -866,6 +883,15 @@
           pdfReady = true;
         }
       });
+    loadSettings()
+      .then((file) => {
+        if (!alive || settingsTouched) {
+          return;
+        }
+        settings = file;
+        marginXDraft = String(file.marginX);
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -907,7 +933,7 @@
 
   /** Escape closes File, Theme, Language, and the PDF dialog. */
   $effect(() => {
-    if (!themeOpen && !fileOpen && !langOpen && !pdfOpen) {
+    if (!themeOpen && !fileOpen && !langOpen && !pdfOpen && !settingsOpen) {
       return;
     }
     const close = (event: KeyboardEvent) => {
@@ -919,6 +945,9 @@
       langOpen = false;
       if (pdfOpen) {
         cancelPdf();
+      }
+      if (settingsOpen) {
+        closeSettings();
       }
     };
     window.addEventListener("keydown", close);
@@ -968,8 +997,10 @@
     previewHtml = html;
     const sheet = printSheet;
     if (sheet) {
+      destroyCharts(sheet);
       sheet.innerHTML = html;
       applyPrintBody(sheet, file, docName);
+      mountCharts(sheet, paperChartColors);
     }
     printNote().catch(() => {});
   }
@@ -982,6 +1013,7 @@
     fileOpen = false;
     themeOpen = false;
     langOpen = false;
+    settingsOpen = false;
     pdfDraft = { ...pdfSettings };
     pdfDocName = documentTitle(activeTab.path, t(lang, "untitled"));
     pdfColorDraft = null;
@@ -994,6 +1026,45 @@
   function cancelPdf() {
     pdfOpen = false;
     pdfColorDraft = null;
+  }
+
+  /** Open Settings from the File menu. */
+  function openSettings() {
+    fileOpen = false;
+    themeOpen = false;
+    langOpen = false;
+    pdfOpen = false;
+    marginXDraft = String(settings.marginX);
+    settingsOpen = true;
+  }
+
+  /** Keep a typed side margin when it is inside 16–120 px. */
+  function typeMarginX(value: string) {
+    marginXDraft = value;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < minMarginX || parsed > maxMarginX) {
+      return;
+    }
+    settings = { ...settings, marginX: Math.round(parsed) };
+    settingsTouched = true;
+  }
+
+  /** The slider stays inside the range, so every move is a valid margin. */
+  function slideMarginX(value: string) {
+    const next = clampMarginX(Number(value), settings.marginX);
+    settings = { ...settings, marginX: next };
+    settingsTouched = true;
+    marginXDraft = String(next);
+  }
+
+  /** Close Settings and store the last valid margin. */
+  function closeSettings() {
+    const next = clampMarginX(Number(marginXDraft), settings.marginX);
+    settings = { ...settings, marginX: next };
+    marginXDraft = String(next);
+    settingsOpen = false;
+    settingsTouched = true;
+    saveSettings(settings).catch(() => {});
   }
 
   /** Keep a typed heading color when it is a real color. */
@@ -1124,6 +1195,29 @@
     };
   });
 
+  /** Draw chart fences after the preview HTML is in the pane. Theme changes recolor them. */
+  $effect(() => {
+    previewHtml;
+    activeTheme;
+    currentCustom;
+    const node = previewNode;
+    if (!node) {
+      return;
+    }
+    destroyCharts(node);
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled || previewNode !== node) {
+        return;
+      }
+      mountCharts(node);
+    });
+    return () => {
+      cancelled = true;
+      destroyCharts(node);
+    };
+  });
+
   /** Flip the Markdown task for a preview checkbox. The preview redraws at once. */
   function togglePreviewTask(event: MouseEvent): boolean {
     const target = event.target;
@@ -1209,6 +1303,7 @@
   data-theme={themeKind(activeTheme)}
   style={customStyle(currentCustom)}
   style:--text-scale={fontPercent / 100}
+  style:--view-margin-x="{settings.marginX}px"
 >
   <header class="toolbar">
     <div class="toolbar-scroll">
@@ -1293,7 +1388,11 @@
             newNote();
           }}
         >
-          {t(lang, "new")}
+          <IconFilePlus />
+          <span class="file-item-text">
+            {t(lang, "new")}
+            <span class="file-shortcut">Ctrl+N</span>
+          </span>
         </button>
         <button
           type="button"
@@ -1302,7 +1401,11 @@
             void openFile();
           }}
         >
-          {t(lang, "open")}
+          <IconFolderOpen />
+          <span class="file-item-text">
+            {t(lang, "open")}
+            <span class="file-shortcut">Ctrl+O</span>
+          </span>
         </button>
         <button
           type="button"
@@ -1311,7 +1414,11 @@
             void saveCurrent();
           }}
         >
-          {t(lang, "save")}
+          <IconDeviceFloppy />
+          <span class="file-item-text">
+            {t(lang, "save")}
+            <span class="file-shortcut">Ctrl+S</span>
+          </span>
         </button>
         <button
           type="button"
@@ -1320,6 +1427,7 @@
             void saveAsCurrent();
           }}
         >
+          <IconFileExport />
           {t(lang, "saveAs")}
         </button>
         <button
@@ -1329,6 +1437,7 @@
             copyMarkdown();
           }}
         >
+          <IconCopy />
           {copied ? t(lang, "copied") : t(lang, "copy")}
         </button>
         <button
@@ -1338,6 +1447,7 @@
             openPdfDialog();
           }}
         >
+          <IconFileTypePdf />
           {t(lang, "exportPdf")}
         </button>
         <button
@@ -1347,7 +1457,12 @@
             void resetNote();
           }}
         >
+          <IconRestore />
           {t(lang, "reset")}
+        </button>
+        <button type="button" onclick={openSettings}>
+          <IconSettings />
+          {t(lang, "settings")}
         </button>
       </div>
     {/if}
@@ -1725,6 +1840,48 @@
         <div class="pdf-actions">
           <button type="button" onclick={cancelPdf}>{t(lang, "cancel")}</button>
           <button type="button" onclick={printPdf}>{t(lang, "print")}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if settingsOpen}
+    <div
+      class="settings-overlay"
+      role="presentation"
+      onclick={(event) => {
+        if (event.target === event.currentTarget) {
+          closeSettings();
+        }
+      }}
+      onkeydown={(event) => {
+        if (event.key === "Escape") {
+          closeSettings();
+        }
+      }}
+    >
+      <div class="settings-dialog" role="dialog" aria-modal="true" aria-label={t(lang, "settings")}>
+        <h2>{t(lang, "settings")}</h2>
+        <label class="settings-field">
+          <span>{t(lang, "marginX")}</span>
+          <input
+            type="number"
+            min={minMarginX}
+            max={maxMarginX}
+            value={marginXDraft}
+            oninput={(event) => typeMarginX(event.currentTarget.value)}
+          />
+        </label>
+        <input
+          type="range"
+          min={minMarginX}
+          max={maxMarginX}
+          value={settings.marginX}
+          aria-label={t(lang, "marginX")}
+          oninput={(event) => slideMarginX(event.currentTarget.value)}
+        />
+        <div class="settings-actions">
+          <button type="button" onclick={closeSettings}>{t(lang, "close")}</button>
         </div>
       </div>
     </div>

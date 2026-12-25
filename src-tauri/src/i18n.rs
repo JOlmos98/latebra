@@ -22,22 +22,6 @@ fn language() -> &'static str {
     }
 }
 
-pub fn menu_file() -> &'static str {
-    match language() {
-        "es" => "Archivo",
-        "fr" => "Fichier",
-        _ => "File",
-    }
-}
-
-pub fn menu_new() -> &'static str {
-    match language() {
-        "es" => "Nuevo",
-        "fr" => "Nouveau",
-        _ => "New",
-    }
-}
-
 pub fn menu_open() -> &'static str {
     match language() {
         "es" => "Abrir",
@@ -51,14 +35,6 @@ pub fn menu_save() -> &'static str {
         "es" => "Guardar",
         "fr" => "Enregistrer",
         _ => "Save",
-    }
-}
-
-pub fn menu_save_as() -> &'static str {
-    match language() {
-        "es" => "Guardar como",
-        "fr" => "Enregistrer sous",
-        _ => "Save As",
     }
 }
 

@@ -17,6 +17,33 @@ Un lugar donde organizar mis ideas.
 - [ ] Aprender Rust
 - [ ] Leer 20 páginas
 
+Texto en **negrita**, *cursiva*, ~~tachado~~ y ==subrayado==.
+
+Código en línea: \`Ctrl+S\`.
+
+\`\`\`js
+console.log("hola");
+\`\`\`
+
+| Día | Páginas |
+| --- | ---: |
+| Lunes | 12 |
+| Martes | 19 |
+
+[Markdown](https://commonmark.org/)
+
+La fórmula $E = mc^2$.
+
+\`\`\`chart
+{
+  "type": "bar",
+  "data": {
+    "labels": ["Lunes", "Martes", "Miércoles"],
+    "datasets": [{ "label": "Páginas", "data": [12, 19, 8] }]
+  }
+}
+\`\`\`
+
 ## Reflexiones
 
 > La vida es aquello que hacemos de ella.

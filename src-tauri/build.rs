@@ -12,6 +12,8 @@ fn main() {
                 "load_pdf",
                 "save_pdf",
                 "print_note",
+                "load_settings",
+                "save_settings",
                 "set_language",
             ]),
         ),

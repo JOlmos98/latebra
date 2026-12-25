@@ -1,6 +1,6 @@
 {
   "name": "latebra",
-  "version": "0.1.11",
+  "version": "1.0.2",
   "description": "",
   "type": "module",
   "scripts": {
@@ -21,6 +21,7 @@
     "@codemirror/view": "^6.44.3",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",
+    "chart.js": "^4.6.4",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.13.0",
     "katex": "^0.19.1",
@@ -28,6 +29,7 @@
     "markdown-it-task-lists": "^2.1.1"
   },
   "devDependencies": {
+    "@iconify-json/tabler": "^1.2.54",
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
@@ -35,6 +37,7 @@
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",
+    "unplugin-icons": "^24.0.1",
     "vite": "^8.0.16"
   }
 }

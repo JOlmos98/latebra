@@ -2,14 +2,14 @@
 
 Editor de Markdown para el escritorio. A un lado se escribe la fuente; al otro se ve el HTML al momento. Sirve para notas locales en `.md`.
 
-La versión de Windows es la que se publica ahora. El instalador para Linux queda fuera por ahora.
+La release de GitHub incluye los instaladores de Windows y de Linux.
 
 ## Qué hace
 
 - Crear, abrir y guardar `.md`, `.markdown` y `.txt`.
 - Varias notas abiertas en pestañas.
 - Modos editor, preview y split, con el ancho del editor ajustable.
-- Vista previa en vivo, con resaltado de código, casillas de tareas y fórmulas LaTeX.
+- Vista previa en vivo, con resaltado de código, casillas de tareas, fórmulas LaTeX, subrayado `==así==` y gráficos en un bloque `chart`.
 - Sync scroll: en split, el editor mueve la preview.
 - Numerar títulos en la preview.
 - Temas claro, oscuro y Latebra, más temas propios.
@@ -35,7 +35,9 @@ yarn tauri dev
 yarn tauri build
 ```
 
-El instalador de Windows sale en `src-tauri/target/release/bundle/nsis/`.
+El instalador NSIS de Windows sale en `src-tauri/target/release/bundle/nsis/` y el MSI en `src-tauri/target/release/bundle/msi/`. En Linux salen el `.deb`, el AppImage, el `.rpm` y el paquete de Arch dentro de `src-tauri/target/release/bundle/`.
+
+Cuando cambia la versión en `main`, GitHub Actions deja un borrador de release con esos instaladores.
 
 ## Versión
 
