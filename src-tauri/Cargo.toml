@@ -1,6 +1,6 @@
 [package]
 name = "latebra"
-version = "1.0.2"
+version = "1.1.0"
 description = "Markdown editor"
 authors = ["Jesús Olmos"]
 edition = "2024"

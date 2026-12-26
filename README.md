@@ -37,7 +37,7 @@ yarn tauri build
 
 El instalador NSIS de Windows sale en `src-tauri/target/release/bundle/nsis/` y el MSI en `src-tauri/target/release/bundle/msi/`. En Linux salen el `.deb`, el AppImage, el `.rpm` y el paquete de Arch dentro de `src-tauri/target/release/bundle/`.
 
-Cuando cambia la versión en `main`, GitHub Actions deja un borrador de release con esos instaladores.
+Cuando cambia la versión en `main`, GitHub Actions publica la release con esos instaladores.
 
 ## Versión
 
