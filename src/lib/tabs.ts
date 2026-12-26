@@ -59,7 +59,7 @@ export function tabIsDirty(text: string, savedText: string): boolean {
 
 /**
 Close one tab and choose the neighbor that should become active.
-The last tab is replaced by a blank one, so the window always has a document.
+The last tab leaves the window empty, so the welcome screen can show.
 */
 export function closeTab(tabs: Tab[], id: string): { tabs: Tab[]; activeId: string } {
   const index = tabs.findIndex((tab) => tab.id === id);
@@ -67,8 +67,7 @@ export function closeTab(tabs: Tab[], id: string): { tabs: Tab[]; activeId: stri
     return { tabs, activeId: tabs[0]?.id ?? "" };
   }
   if (tabs.length === 1) {
-    const blank = createTab("", null);
-    return { tabs: [blank], activeId: blank.id };
+    return { tabs: [], activeId: "" };
   }
   const next = tabs.filter((tab) => tab.id !== id);
   const neighbor = next[index] ?? next[index - 1];
@@ -98,8 +97,8 @@ function checkTabs(): void {
     throw new Error("tabs failed: close activates the neighbor");
   }
   const last = closeTab(closed.tabs, second.id);
-  if (last.tabs.length !== 1 || last.tabs[0].path !== null || last.tabs[0].text !== "") {
-    throw new Error("tabs failed: last close leaves a blank tab");
+  if (last.tabs.length !== 0 || last.activeId !== "") {
+    throw new Error("tabs failed: last close leaves no tab");
   }
 }
 

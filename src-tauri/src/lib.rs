@@ -4,7 +4,10 @@ mod pdf;
 mod settings;
 mod themes;
 
-use files::{ask_unsaved, note_already_open, open_note, pick_save_note, write_note};
+use files::{
+    ask_unsaved, create_example_note, existing_paths, note_already_open, open_note, pick_save_note,
+    read_note, write_note,
+};
 use pdf::{load_pdf, print_note, save_pdf};
 use settings::{load_settings, save_settings};
 use themes::{load_themes, save_themes};
@@ -20,6 +23,9 @@ pub fn run() {
             pick_save_note,
             note_already_open,
             ask_unsaved,
+            read_note,
+            existing_paths,
+            create_example_note,
             load_themes,
             save_themes,
             load_pdf,

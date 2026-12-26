@@ -38,13 +38,77 @@ fn open_note_sync(app: AppHandle) -> Result<Option<OpenedNote>, String> {
 }
 
 /// Write UTF-8 to `path`, replacing it only after the new bytes are on disk.
+/// `quiet` skips the error dialog, so autosave does not repeat it.
 #[tauri::command]
-pub async fn write_note(app: AppHandle, path: String, text: String) -> Result<(), String> {
-    run_dialog(move || write_note_sync(app, path, text)).await?
+pub async fn write_note(
+    app: AppHandle,
+    path: String,
+    text: String,
+    quiet: Option<bool>,
+) -> Result<(), String> {
+    run_dialog(move || write_note_sync(app, path, text, quiet.unwrap_or(false))).await?
 }
 
-fn write_note_sync(app: AppHandle, path: String, text: String) -> Result<(), String> {
+fn write_note_sync(app: AppHandle, path: String, text: String, quiet: bool) -> Result<(), String> {
+    if quiet {
+        return write_text(Path::new(&path), &text);
+    }
     write_or_warn(&app, Path::new(&path), &text)
+}
+
+/// Read a note that is already on disk. A missing file fails without a dialog.
+#[tauri::command]
+pub fn read_note(path: String) -> Result<OpenedNote, String> {
+    let path_buf = PathBuf::from(&path);
+    let text = read_utf8(&path_buf)?;
+    Ok(OpenedNote { path, text })
+}
+
+/// Paths from `paths` that still exist as files.
+#[tauri::command]
+pub fn existing_paths(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|path| Path::new(path).is_file())
+        .collect()
+}
+
+/// Write the sample note to the first free Untitled name in Documents.
+#[tauri::command]
+pub async fn create_example_note(app: AppHandle, text: String) -> Result<OpenedNote, String> {
+    run_dialog(move || create_example_note_sync(app, text)).await?
+}
+
+fn create_example_note_sync(app: AppHandle, text: String) -> Result<OpenedNote, String> {
+    let dir = app
+        .path()
+        .document_dir()
+        .map_err(|_| "Could not find Documents.".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|err| i18n::could_not_save(&err))?;
+    let path = next_untitled_path(&dir);
+    write_or_warn(&app, &path, &text)?;
+    let path = path_text(&path)?;
+    Ok(OpenedNote { path, text })
+}
+
+/// `Untitled.md`, then `Untitled-2.md`, `Untitled-3.md`, and so on.
+fn next_untitled_path(dir: &Path) -> PathBuf {
+    let first = dir.join("Untitled.md");
+    if !first.exists() {
+        return first;
+    }
+    let mut n = 2;
+    loop {
+        let candidate = dir.join(format!("Untitled-{n}.md"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        n += 1;
+        // ponytail: stop after many names and fall back to the process id.
+        if n > 9999 {
+            return dir.join(format!("Untitled-{}.md", std::process::id()));
+        }
+    }
 }
 
 /// Ask where to save. Cancel returns `None`. The file is not written yet.
@@ -193,7 +257,7 @@ fn show_error(app: &AppHandle, message: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{temp_beside, write_text};
+    use super::{next_untitled_path, temp_beside, write_text};
 
     #[test]
     fn write_replaces_the_file_and_removes_the_temp() {
@@ -210,5 +274,21 @@ mod tests {
 
         assert_eq!(read, "two\n");
         assert!(temp_gone);
+    }
+
+    #[test]
+    fn untitled_name_skips_files_that_already_exist() {
+        let dir = std::env::temp_dir().join(format!("latebra-untitled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let first = next_untitled_path(&dir);
+        assert_eq!(first.file_name().unwrap(), "Untitled.md");
+        std::fs::write(&first, "one\n").unwrap();
+
+        let second = next_untitled_path(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(second.file_name().unwrap(), "Untitled-2.md");
     }
 }

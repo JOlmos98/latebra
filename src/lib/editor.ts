@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { moveLinesDown, moveLinesUp } from "./move-lines";
@@ -73,10 +73,45 @@ function leaveLine(): boolean {
   return true;
 }
 
+/** Line wrap can change without rebuilding the rest of the editor. */
+const wrapCompartment = new Compartment();
+
+/** Whether new editor states wrap long lines. Settings start this on. */
+let lineWrapOn = true;
+
+/** The wrap extension for the current setting. Empty means long lines stay long. */
+function wrapExtension(): Extension {
+  if (lineWrapOn) {
+    return EditorView.lineWrapping;
+  }
+  return [];
+}
+
+/** Remember wrap for the next editor state. */
+export function setLineWrap(on: boolean): void {
+  lineWrapOn = on;
+}
+
+/** Turn wrap on or off in a live editor. */
+export function applyLineWrap(view: EditorView, on: boolean): void {
+  lineWrapOn = on;
+  view.dispatch({
+    effects: wrapCompartment.reconfigure(wrapExtension()),
+  });
+}
+
+/** Turn wrap on or off in a saved tab state. */
+export function applyLineWrapToState(state: EditorState, on: boolean): EditorState {
+  lineWrapOn = on;
+  return state.update({
+    effects: wrapCompartment.reconfigure(wrapExtension()),
+  }).state;
+}
+
 /** Extensions shared by a fresh editor and a replaced document. */
 function editorExtensions(onChange: (text: string) => void): Extension[] {
   return [
-    EditorView.lineWrapping,
+    wrapCompartment.of(wrapExtension()),
     drawSelection(),
     history(),
     keymap.of([

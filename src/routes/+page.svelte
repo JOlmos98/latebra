@@ -1,11 +1,31 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { EditorView } from "@codemirror/view";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { createEditorState, mountEditor, replaceDocument, sampleNote, showEditorState } from "$lib/editor";
+  import {
+    applyLineWrap,
+    applyLineWrapToState,
+    createEditorState,
+    mountEditor,
+    replaceDocument,
+    sampleNote,
+    setLineWrap,
+    showEditorState,
+  } from "$lib/editor";
   import { nextFontPercent } from "$lib/font-zoom";
-  import { askUnsaved, inApp, noteAlreadyOpen, openNote, pickSaveNote, writeNote } from "$lib/files";
+  import {
+    askUnsaved,
+    createExampleNote,
+    existingPaths,
+    inApp,
+    noteAlreadyOpen,
+    openNote,
+    pickSaveNote,
+    readNote,
+    writeNote,
+    writeNoteQuiet,
+  } from "$lib/files";
   import {
     applyNativeLanguage,
     languageChoices,
@@ -38,13 +58,18 @@
   import { destroyCharts, mountCharts, paperChartColors } from "$lib/charts";
   import { renderPreview, toggleTaskLine } from "$lib/preview";
   import {
+    clampEditorShare,
     clampMarginX,
+    countWords,
     defaultSettings,
+    forgetRecent,
     loadSettings,
     maxMarginX,
     minMarginX,
+    rememberRecent,
     saveSettings,
     type SettingsFile,
+    type ViewMode,
   } from "$lib/settings";
   import IconFilePlus from "~icons/tabler/file-plus";
   import IconFolderOpen from "~icons/tabler/folder-open";
@@ -52,7 +77,7 @@
   import IconFileExport from "~icons/tabler/file-export";
   import IconCopy from "~icons/tabler/copy";
   import IconFileTypePdf from "~icons/tabler/file-type-pdf";
-  import IconRestore from "~icons/tabler/restore";
+  import IconFileDescription from "~icons/tabler/file-description";
   import IconSettings from "~icons/tabler/settings";
   import { closeTab, createTab, findTabByPath, tabIsDirty, tabText, type Tab } from "$lib/tabs";
   import { measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
@@ -75,8 +100,6 @@
     themeKind,
   } from "$lib/theme";
   import "../app.css";
-
-  type ViewMode = "editor" | "preview" | "split";
 
   /** Which pane is on screen. Split is how the window opens. */
   let mode = $state<ViewMode>("split");
@@ -117,6 +140,8 @@
       bar.removeEventListener("pointermove", move);
       bar.removeEventListener("pointerup", stop);
       bar.removeEventListener("pointercancel", stop);
+      settings = { ...settings, editorShare };
+      persistSettings();
     };
     bar.addEventListener("pointermove", move);
     bar.addEventListener("pointerup", stop);
@@ -128,11 +153,15 @@
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       editorShare = clampShare(editorShare - 0.05);
+      settings = { ...settings, editorShare };
+      persistSettings();
       return;
     }
     if (event.key === "ArrowRight") {
       event.preventDefault();
       editorShare = clampShare(editorShare + 0.05);
+      settings = { ...settings, editorShare };
+      persistSettings();
     }
   }
 
@@ -253,6 +282,8 @@
   /** Show the editor, the preview, or both. */
   function chooseMode(next: ViewMode) {
     mode = next;
+    settings = { ...settings, mode: next };
+    persistSettings();
   }
 
   /** Write themes.json. Startup does not call this. */
@@ -381,33 +412,37 @@
     persistThemes();
   }
 
-  /** Editor scroll moves the preview. Starts on. Not saved. */
+  /** Editor scroll moves the preview. Starts on. */
   let syncScroll = $state(true);
 
-  /** Number preview headings. Starts off. Not saved. */
+  /** Number preview headings. Starts off. */
   let numberHeadings = $state(false);
 
-  /** Turn synced scrolling on or off for this visit. */
+  /** Turn synced scrolling on or off and remember it. */
   function toggleSyncScroll() {
     syncScroll = !syncScroll;
+    settings = { ...settings, syncScroll };
+    persistSettings();
   }
 
-  /** Turn heading numbers on or off for this visit. */
+  /** Turn heading numbers on or off and remember it. */
   function toggleNumberHeadings() {
     numberHeadings = !numberHeadings;
+    settings = { ...settings, numberHeadings };
+    persistSettings();
   }
 
-  /** First tab. The sample starts clean, with no path, until it is edited. */
-  const firstTab = createTab(sampleNote, null);
+  /** Open documents. The window starts on the welcome screen. */
+  let tabs = $state.raw<Tab[]>([]);
 
-  /** Open documents. The sample starts as the only tab. */
-  let tabs = $state.raw<Tab[]>([firstTab]);
+  /** Tab shown in the editor, the preview, and the status bar. Empty on the welcome screen. */
+  let activeId = $state("");
 
-  /** Tab shown in the editor, the preview, and the status bar. */
-  let activeId = $state(firstTab.id);
-
-  /** The tab the rest of the window acts on. */
+  /** The tab the rest of the window acts on. Absent when no document is open. */
   let activeTab = $derived(tabs.find((tab) => tab.id === activeId) ?? tabs[0]);
+
+  /** True when a document is open. */
+  let hasNote = $derived(tabs.length > 0);
 
   /** Set once a close has been accepted, so the next request does not ask again. */
   let closing = false;
@@ -449,6 +484,9 @@
   /** Record an edit on the tab that is on screen. */
   function onEditorChange(next: string) {
     const tab = activeTab;
+    if (!tab) {
+      return;
+    }
     writeTab({
       ...tab,
       text: next,
@@ -511,6 +549,9 @@
   /** Replace the active tab and start its undo history from that text. */
   function showNote(text: string, path: string | null) {
     const tab = activeTab;
+    if (!tab) {
+      return;
+    }
     const kept = tabText(text);
     writeTab({
       ...tab,
@@ -529,6 +570,30 @@
     replaceDocument(view, kept, onEditorChange);
     previewHtml = renderPreview(kept);
     view.focus();
+  }
+
+  /** Remember this path and drop missing files from the list. */
+  function rememberPath(path: string) {
+    settings = { ...settings, recentPaths: rememberRecent(settings.recentPaths, path) };
+    persistSettings();
+  }
+
+  /** Keep only recent paths that still exist on disk. */
+  async function pruneRecents() {
+    const kept = await existingPaths(settings.recentPaths);
+    if (kept.length === settings.recentPaths.length && kept.every((path, i) => path === settings.recentPaths[i])) {
+      return;
+    }
+    settings = { ...settings, recentPaths: kept };
+    persistSettings();
+  }
+
+  /** Show a newly opened tab once the editor host is on screen. */
+  async function revealTab(tab: Tab) {
+    await tick();
+    if (editorView) {
+      showTab(tab);
+    }
   }
 
   /** Record a successful write on the tab that was saved, even if another tab is now visible. */
@@ -551,6 +616,9 @@
       return false;
     }
     const tab = activeTab;
+    if (!tab) {
+      return false;
+    }
     if (!tab.path) {
       return saveAsCurrent();
     }
@@ -563,6 +631,7 @@
       return false;
     }
     markSaved(id, text, path);
+    rememberPath(path);
     return true;
   }
 
@@ -572,6 +641,9 @@
       return false;
     }
     const tab = activeTab;
+    if (!tab) {
+      return false;
+    }
     const id = tab.id;
     const text = tab.text;
     let path: string | null;
@@ -598,13 +670,14 @@
       return false;
     }
     markSaved(id, text, path);
+    rememberPath(path);
     return true;
   }
 
   /** True when the active tab may be replaced or closed. */
   async function confirmActive(): Promise<boolean> {
     const tab = activeTab;
-    if (!tab.dirty) {
+    if (!tab || !tab.dirty) {
       return true;
     }
     if (!inApp()) {
@@ -620,16 +693,41 @@
     return saveCurrent();
   }
 
-  /** New untitled tab with the sample notebook. The current tab stays open. */
-  function newNote() {
+  /** Ask for a path, write an empty file, and open it. Cancel leaves the window as it was. */
+  async function newNote() {
     if (!inApp()) {
       return;
     }
+    let path: string | null;
+    try {
+      path = await pickSaveNote("untitled.md");
+    } catch {
+      return;
+    }
+    if (!path) {
+      return;
+    }
+    const existing = findTabByPath(tabs, path);
+    if (existing) {
+      try {
+        await noteAlreadyOpen();
+      } catch {
+        return;
+      }
+      activateTab(existing.id);
+      return;
+    }
+    try {
+      await writeNote(path, "");
+    } catch {
+      return;
+    }
     stashActive();
-    const tab = createTab(sampleNote, null);
+    const tab = createTab("", path);
     tabs = [...tabs, tab];
     activeId = tab.id;
-    showTab(tab);
+    rememberPath(path);
+    await revealTab(tab);
   }
 
   /** Open a file in a new tab, or focus the tab that already has it. */
@@ -646,19 +744,62 @@
     if (!opened) {
       return;
     }
+    await openOpenedNote(opened);
+  }
+
+  /** Put an already read note in a tab, or focus the tab that has it. */
+  async function openOpenedNote(opened: { path: string; text: string }) {
     const existing = findTabByPath(tabs, opened.path);
     if (existing) {
       activateTab(existing.id);
+      rememberPath(opened.path);
       return;
     }
     stashActive();
     const tab = createTab(opened.text, opened.path);
     tabs = [...tabs, tab];
     activeId = tab.id;
-    showTab(tab);
+    rememberPath(opened.path);
+    await revealTab(tab);
   }
 
-  /** Close one tab. The last tab becomes a blank one. */
+  /** Write the sample note to a free Untitled name in Documents and open it. */
+  async function openExample() {
+    if (!inApp()) {
+      return;
+    }
+    let opened: Awaited<ReturnType<typeof createExampleNote>>;
+    try {
+      opened = await createExampleNote(sampleNote);
+    } catch {
+      return;
+    }
+    await openOpenedNote(opened);
+  }
+
+  /** Open a recent path. A missing file leaves the list. */
+  async function openRecent(path: string) {
+    if (!inApp()) {
+      return;
+    }
+    const existing = findTabByPath(tabs, path);
+    if (existing) {
+      activateTab(existing.id);
+      rememberPath(path);
+      return;
+    }
+    let opened: Awaited<ReturnType<typeof readNote>>;
+    try {
+      opened = await readNote(path);
+    } catch {
+      settings = { ...settings, recentPaths: forgetRecent(settings.recentPaths, path) };
+      persistSettings();
+      return;
+    }
+    await openOpenedNote(opened);
+  }
+
+  /** Close one tab. The last tab returns to the welcome screen. */
   async function closeTabById(id: string) {
     if (id !== activeId) {
       activateTab(id);
@@ -670,8 +811,14 @@
     const closed = closeTab(tabs, id);
     tabs = closed.tabs;
     activeId = closed.activeId;
+    if (tabs.length === 0) {
+      previewHtml = "";
+      return;
+    }
     const tab = tabs.find((item) => item.id === activeId) ?? tabs[0];
-    showTab(tab);
+    if (tab) {
+      showTab(tab);
+    }
   }
 
   /** Ask about every dirty tab, left to right. Cancel leaves the window open on the tab that was showing. */
@@ -697,7 +844,11 @@
 
   /** Copy the open Markdown. A failed clipboard leaves the button as Copy. */
   function copyMarkdown() {
-    navigator.clipboard.writeText(activeTab.text).then(
+    const tab = activeTab;
+    if (!tab) {
+      return;
+    }
+    navigator.clipboard.writeText(tab.text).then(
       () => {
         copied = true;
         if (copyTimer !== undefined) {
@@ -714,21 +865,6 @@
     );
   }
 
-  /** Sample note again, with no path. Asks first when the current text is unsaved. */
-  async function resetNote() {
-    if (!inApp()) {
-      return;
-    }
-    const allowed = await confirmActive();
-    if (!allowed) {
-      return;
-    }
-    showNote(sampleNote, null);
-    if (previewPane) {
-      previewPane.scrollTop = 0;
-    }
-  }
-
   /** The editor stays mounted when Preview hides it, so undo and the cursor survive. */
   let editorHost: HTMLDivElement | undefined = $state();
   let editorView: EditorView | undefined;
@@ -739,9 +875,17 @@
       return;
     }
 
-    const view = mountEditor(parent, firstTab.text, onEditorChange);
+    const view = mountEditor(parent, "", onEditorChange);
     editorView = view;
-    view.focus();
+    untrack(() => {
+      applyLineWrap(view, settings.lineWrap);
+      const tab = activeTab;
+      if (tab) {
+        showTab(tab);
+      } else {
+        view.focus();
+      }
+    });
 
     const followEditor = () => {
       alignPreview(previewHtml);
@@ -762,7 +906,7 @@
     editorView?.requestMeasure();
   });
 
-  /** Shared editor and preview font, as a percent of 15px. Starts at 100. Not saved. */
+  /** Shared editor and preview font, as a percent of 15px. Starts at 100. */
   let fontPercent = $state(100);
 
   /** File shortcuts, Ctrl+W, and zoom. Capture so the editor and the WebView do not eat them. */
@@ -772,7 +916,7 @@
         const key = event.key.toLowerCase();
         if (key === "n") {
           event.preventDefault();
-          newNote();
+          void newNote();
           return;
         }
         if (key === "o") {
@@ -800,6 +944,8 @@
         return;
       }
       fontPercent = next;
+      settings = { ...settings, fontPercent: next };
+      persistSettings();
       editorView?.requestMeasure();
     };
     window.addEventListener("keydown", onKey, true);
@@ -852,7 +998,8 @@
     if (!inApp()) {
       return;
     }
-    const title = windowTitle(noteName(activeTab.path), activeTab.dirty);
+    const tab = activeTab;
+    const title = tab ? windowTitle(noteName(tab.path), tab.dirty) : "Latebra";
     void getCurrentWindow().setTitle(title);
   });
 
@@ -888,8 +1035,8 @@
         if (!alive || settingsTouched) {
           return;
         }
-        settings = file;
-        marginXDraft = String(file.marginX);
+        applyLoadedSettings(file);
+        void pruneRecents();
       })
       .catch(() => {});
     return () => {
@@ -956,8 +1103,8 @@
     };
   });
 
-  /** Rendered note. Starts as the sample so the pane is not empty. */
-  let previewHtml = $state(renderPreview(sampleNote));
+  /** Rendered note. Empty until a document is open. */
+  let previewHtml = $state("");
 
   /** Printed preview. Hidden on screen. The print stylesheet shows only this. */
   let printSheet: HTMLDivElement | undefined = $state();
@@ -993,7 +1140,11 @@
   The sheet is filled in this click so the dialog is not a debounce behind.
   */
   function exportPdf(file: PdfFile, docName: string) {
-    const html = renderPreview(activeTab.text);
+    const tab = activeTab;
+    if (!tab) {
+      return;
+    }
+    const html = renderPreview(tab.text);
     previewHtml = html;
     const sheet = printSheet;
     if (sheet) {
@@ -1007,7 +1158,7 @@
 
   /** Open the PDF dialog from the saved options and the current note name. */
   function openPdfDialog() {
-    if (!pdfReady) {
+    if (!pdfReady || !activeTab) {
       return;
     }
     fileOpen = false;
@@ -1015,7 +1166,7 @@
     langOpen = false;
     settingsOpen = false;
     pdfDraft = { ...pdfSettings };
-    pdfDocName = documentTitle(activeTab.path, t(lang, "untitled"));
+    pdfDocName = documentTitle(activeTab?.path ?? null, t(lang, "untitled"));
     pdfColorDraft = null;
     pdfMarginDraft = String(pdfSettings.marginMm);
     pdfFontDraft = String(pdfSettings.fontPt);
@@ -1028,6 +1179,38 @@
     pdfColorDraft = null;
   }
 
+  /** Write the current settings file. */
+  function persistSettings() {
+    settingsTouched = true;
+    saveSettings(settings).catch(() => {});
+  }
+
+  /** Put a loaded file on screen: margin, view, zoom, wrap, and recents. */
+  function applyLoadedSettings(file: SettingsFile) {
+    settings = file;
+    marginXDraft = String(file.marginX);
+    mode = file.mode;
+    editorShare = clampEditorShare(file.editorShare, defaultSettings.editorShare);
+    syncScroll = file.syncScroll;
+    numberHeadings = file.numberHeadings;
+    fontPercent = file.fontPercent;
+    applyWrapEverywhere(file.lineWrap);
+  }
+
+  /** Turn wrap on or off in the live editor and in every saved tab. */
+  function applyWrapEverywhere(on: boolean) {
+    setLineWrap(on);
+    if (editorView) {
+      applyLineWrap(editorView, on);
+    }
+    tabs = tabs.map((tab) => {
+      if (!tab.editorState) {
+        return tab;
+      }
+      return { ...tab, editorState: applyLineWrapToState(tab.editorState, on) };
+    });
+  }
+
   /** Open Settings from the File menu. */
   function openSettings() {
     fileOpen = false;
@@ -1036,6 +1219,15 @@
     pdfOpen = false;
     marginXDraft = String(settings.marginX);
     settingsOpen = true;
+  }
+
+  /** Flip one settings checkbox and apply it at once. */
+  function toggleSetting(key: "autosave" | "lineWrap" | "wordCount", on: boolean) {
+    settings = { ...settings, [key]: on };
+    settingsTouched = true;
+    if (key === "lineWrap") {
+      applyWrapEverywhere(on);
+    }
   }
 
   /** Keep a typed side margin when it is inside 16–120 px. */
@@ -1063,8 +1255,7 @@
     settings = { ...settings, marginX: next };
     marginXDraft = String(next);
     settingsOpen = false;
-    settingsTouched = true;
-    saveSettings(settings).catch(() => {});
+    persistSettings();
   }
 
   /** Keep a typed heading color when it is a real color. */
@@ -1186,7 +1377,7 @@
   });
 
   $effect(() => {
-    const source = activeTab.text;
+    const source = activeTab?.text ?? "";
     const handle = setTimeout(() => {
       previewHtml = renderPreview(source);
     }, 150);
@@ -1194,6 +1385,40 @@
       clearTimeout(handle);
     };
   });
+
+  /** Write dirty tabs that already have a path, a second after the last edit. */
+  $effect(() => {
+    if (!settings.autosave) {
+      return;
+    }
+    const pending = tabs.some((tab) => tab.dirty && tab.path);
+    if (!pending) {
+      return;
+    }
+    const handle = setTimeout(() => {
+      void autosaveDirty();
+    }, 1000);
+    return () => {
+      clearTimeout(handle);
+    };
+  });
+
+  /** Save every dirty tab that has a path. A failed write leaves that tab dirty. */
+  async function autosaveDirty() {
+    const snapshot = tabs.filter((tab) => tab.dirty && tab.path);
+    for (const tab of snapshot) {
+      const path = tab.path;
+      if (!path) {
+        continue;
+      }
+      try {
+        await writeNoteQuiet(path, tab.text);
+      } catch {
+        continue;
+      }
+      markSaved(tab.id, tab.text, path);
+    }
+  }
 
   /** Draw chart fences after the preview HTML is in the pane. Theme changes recolor them. */
   $effect(() => {
@@ -1317,6 +1542,9 @@
           themeOpen = false;
           langOpen = false;
           fileOpen = !fileOpen;
+          if (fileOpen) {
+            void pruneRecents();
+          }
         }}
       >
         {t(lang, "file")}
@@ -1385,7 +1613,7 @@
           type="button"
           onclick={() => {
             fileOpen = false;
-            newNote();
+            void newNote();
           }}
         >
           <IconFilePlus />
@@ -1409,6 +1637,7 @@
         </button>
         <button
           type="button"
+          disabled={!hasNote}
           onclick={() => {
             fileOpen = false;
             void saveCurrent();
@@ -1422,6 +1651,7 @@
         </button>
         <button
           type="button"
+          disabled={!hasNote}
           onclick={() => {
             fileOpen = false;
             void saveAsCurrent();
@@ -1432,6 +1662,7 @@
         </button>
         <button
           type="button"
+          disabled={!hasNote}
           onclick={() => {
             fileOpen = false;
             copyMarkdown();
@@ -1442,7 +1673,7 @@
         </button>
         <button
           type="button"
-          disabled={!pdfReady}
+          disabled={!pdfReady || !hasNote}
           onclick={() => {
             openPdfDialog();
           }}
@@ -1454,16 +1685,30 @@
           type="button"
           onclick={() => {
             fileOpen = false;
-            void resetNote();
+            void openExample();
           }}
         >
-          <IconRestore />
-          {t(lang, "reset")}
+          <IconFileDescription />
+          {t(lang, "openExample")}
         </button>
         <button type="button" onclick={openSettings}>
           <IconSettings />
           {t(lang, "settings")}
         </button>
+        {#if settings.recentPaths.length > 0}
+          <p class="file-recents-label">{t(lang, "recents")}</p>
+          {#each settings.recentPaths as path (path)}
+            <button
+              type="button"
+              onclick={() => {
+                fileOpen = false;
+                void openRecent(path);
+              }}
+            >
+              {noteName(path)}
+            </button>
+          {/each}
+        {/if}
       </div>
     {/if}
     {#if langOpen}
@@ -1542,75 +1787,102 @@
     {/if}
   </header>
 
-  <div class="tab-bar">
-    <div class="tab-list" role="tablist" aria-label={t(lang, "openTabs")}>
-      {#each tabs as tab (tab.id)}
-        <div class="tab" class:active={tab.id === activeId} role="presentation">
-          <button
-            type="button"
-            class="tab-name"
-            role="tab"
-            aria-selected={tab.id === activeId}
-            onclick={() => activateTab(tab.id)}
-          >
-            {#if tab.dirty}*{/if}{noteName(tab.path)}
-          </button>
-          <button
-            type="button"
-            class="tab-close"
-            aria-label={t(lang, "closeTab")}
-            onclick={() => void closeTabById(tab.id)}
-          >
-            ×
-          </button>
-        </div>
-      {/each}
+  {#if hasNote}
+    <div class="tab-bar">
+      <div class="tab-list" role="tablist" aria-label={t(lang, "openTabs")}>
+        {#each tabs as tab (tab.id)}
+          <div class="tab" class:active={tab.id === activeId} role="presentation">
+            <button
+              type="button"
+              class="tab-name"
+              role="tab"
+              aria-selected={tab.id === activeId}
+              onclick={() => activateTab(tab.id)}
+            >
+              {#if tab.dirty}*{/if}{noteName(tab.path)}
+            </button>
+            <button
+              type="button"
+              class="tab-close"
+              aria-label={t(lang, "closeTab")}
+              onclick={() => void closeTabById(tab.id)}
+            >
+              ×
+            </button>
+          </div>
+        {/each}
+      </div>
+      <button
+        type="button"
+        class="tab-add"
+        aria-label={t(lang, "newTab")}
+        onclick={() => void newNote()}
+      >
+        +
+      </button>
     </div>
-    <button
-      type="button"
-      class="tab-add"
-      aria-label={t(lang, "newTab")}
-      onclick={() => newNote()}
-    >
-      +
-    </button>
-  </div>
 
-  <main class="workspace">
-    <section
-      class="pane editor-pane"
-      class:is-hidden={mode === "preview"}
-      class:is-split={mode === "split"}
-      style:flex-basis={mode === "split" ? `${editorShare * 100}%` : undefined}
-      aria-label={t(lang, "editor")}
-    >
-      <div class="editor-host" bind:this={editorHost}></div>
-    </section>
-    {#if mode === "split"}
-      <div
-        class="split-bar"
-        role="slider"
-        aria-label={t(lang, "editorWidth")}
-        aria-orientation="horizontal"
-        aria-valuemin={20}
-        aria-valuemax={80}
-        aria-valuenow={Math.round(editorShare * 100)}
-        tabindex="0"
-        onpointerdown={dragSplit}
-        onkeydown={keySplit}
-      ></div>
-    {/if}
-    {#if mode !== "editor"}
-      <section class="pane preview-pane" aria-label={t(lang, "preview")} bind:this={previewPane}>
-        <div class="preview" class:numbered={numberHeadings} use:previewLinks bind:this={previewNode}>
-          {@html previewHtml}
-        </div>
+    <main class="workspace">
+      <section
+        class="pane editor-pane"
+        class:is-hidden={mode === "preview"}
+        class:is-split={mode === "split"}
+        style:flex-basis={mode === "split" ? `${editorShare * 100}%` : undefined}
+        aria-label={t(lang, "editor")}
+      >
+        <div class="editor-host" bind:this={editorHost}></div>
       </section>
-    {/if}
-  </main>
+      {#if mode === "split"}
+        <div
+          class="split-bar"
+          role="slider"
+          aria-label={t(lang, "editorWidth")}
+          aria-orientation="horizontal"
+          aria-valuemin={20}
+          aria-valuemax={80}
+          aria-valuenow={Math.round(editorShare * 100)}
+          tabindex="0"
+          onpointerdown={dragSplit}
+          onkeydown={keySplit}
+        ></div>
+      {/if}
+      {#if mode !== "editor"}
+        <section class="pane preview-pane" aria-label={t(lang, "preview")} bind:this={previewPane}>
+          <div class="preview" class:numbered={numberHeadings} use:previewLinks bind:this={previewNode}>
+            {@html previewHtml}
+          </div>
+        </section>
+      {/if}
+    </main>
+  {:else}
+    <main class="welcome">
+      <div class="welcome-actions">
+        <button type="button" onclick={() => void openFile()}>{t(lang, "openFile")}</button>
+        <button type="button" onclick={() => void newNote()}>{t(lang, "createFile")}</button>
+        <button type="button" onclick={() => void openExample()}>{t(lang, "openExample")}</button>
+      </div>
+      {#if settings.recentPaths.length > 0}
+        <div class="welcome-recents">
+          <p>{t(lang, "recents")}</p>
+          {#each settings.recentPaths as path (path)}
+            <button type="button" onclick={() => void openRecent(path)}>{noteName(path)}</button>
+          {/each}
+        </div>
+      {/if}
+    </main>
+  {/if}
 
   <footer class="status">
-    <span class="status-note">{noteName(activeTab.path)} · {activeTab.dirty ? t(lang, "unsaved") : t(lang, "saved")} · UTF-8</span>
+    <span class="status-note">
+      {#if activeTab}
+        {noteName(activeTab.path)} · {activeTab.dirty ? t(lang, "unsaved") : t(lang, "saved")} · UTF-8
+        {#if settings.wordCount}
+          · {countWords(activeTab.text)} {t(lang, "words")}
+        {/if}
+      {:else}
+        Latebra
+      {/if}
+    </span>
     <span class="status-version">{version}</span>
   </footer>
 
@@ -1880,6 +2152,30 @@
           aria-label={t(lang, "marginX")}
           oninput={(event) => slideMarginX(event.currentTarget.value)}
         />
+        <label class="settings-check">
+          <input
+            type="checkbox"
+            checked={settings.autosave}
+            onchange={(event) => toggleSetting("autosave", event.currentTarget.checked)}
+          />
+          <span>{t(lang, "autosave")}</span>
+        </label>
+        <label class="settings-check">
+          <input
+            type="checkbox"
+            checked={settings.lineWrap}
+            onchange={(event) => toggleSetting("lineWrap", event.currentTarget.checked)}
+          />
+          <span>{t(lang, "lineWrap")}</span>
+        </label>
+        <label class="settings-check">
+          <input
+            type="checkbox"
+            checked={settings.wordCount}
+            onchange={(event) => toggleSetting("wordCount", event.currentTarget.checked)}
+          />
+          <span>{t(lang, "wordCount")}</span>
+        </label>
         <div class="settings-actions">
           <button type="button" onclick={closeSettings}>{t(lang, "close")}</button>
         </div>

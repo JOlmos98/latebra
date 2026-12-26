@@ -182,6 +182,42 @@ body {
   color: var(--text-muted);
 }
 
+.file-recents-label {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 24px;
+}
+
+.welcome-actions,
+.welcome-recents {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(280px, 100%);
+}
+
+.welcome-recents p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.welcome button {
+  text-align: center;
+}
+
 .theme-panel {
   right: 12px;
   width: 280px;
@@ -303,8 +339,16 @@ body {
   grid-template-columns: 140px 28px 1fr;
 }
 
-.pdf-check {
+.pdf-check,
+.settings-check {
   grid-template-columns: 18px 1fr;
+}
+
+.settings-check {
+  display: grid;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
 }
 
 .pdf-dialog input[type="text"],
