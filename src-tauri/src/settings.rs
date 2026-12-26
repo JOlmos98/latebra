@@ -6,12 +6,62 @@ use tauri::{AppHandle, Manager};
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsFile {
+    #[serde(default = "default_margin_x")]
     pub margin_x: i32,
+    #[serde(default)]
+    pub autosave: bool,
+    #[serde(default = "default_true")]
+    pub line_wrap: bool,
+    #[serde(default)]
+    pub word_count: bool,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default = "default_editor_share")]
+    pub editor_share: f64,
+    #[serde(default = "default_true")]
+    pub sync_scroll: bool,
+    #[serde(default)]
+    pub number_headings: bool,
+    #[serde(default = "default_font_percent")]
+    pub font_percent: i32,
+    #[serde(default)]
+    pub recent_paths: Vec<String>,
+}
+
+fn default_margin_x() -> i32 {
+    56
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_mode() -> String {
+    "split".to_string()
+}
+
+fn default_editor_share() -> f64 {
+    0.5
+}
+
+fn default_font_percent() -> i32 {
+    100
 }
 
 impl Default for SettingsFile {
     fn default() -> Self {
-        Self { margin_x: 56 }
+        Self {
+            margin_x: default_margin_x(),
+            autosave: false,
+            line_wrap: true,
+            word_count: false,
+            mode: default_mode(),
+            editor_share: default_editor_share(),
+            sync_scroll: true,
+            number_headings: false,
+            font_percent: default_font_percent(),
+            recent_paths: Vec::new(),
+        }
     }
 }
 
@@ -72,12 +122,33 @@ mod tests {
         let path = dir.join("settings.json");
         let _ = std::fs::remove_dir_all(&dir);
 
-        let file = SettingsFile { margin_x: 72 };
+        let file = SettingsFile {
+            margin_x: 72,
+            autosave: true,
+            line_wrap: false,
+            word_count: true,
+            mode: "editor".to_string(),
+            editor_share: 0.4,
+            sync_scroll: false,
+            number_headings: true,
+            font_percent: 120,
+            recent_paths: vec!["C:\\Notes\\a.md".to_string()],
+        };
 
         write_settings(&path, &file).unwrap();
         let read = read_settings(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(read, file);
+    }
+
+    #[test]
+    fn old_settings_keep_the_margin() {
+        let file: SettingsFile = serde_json::from_str(r#"{ "marginX": 72 }"#).unwrap();
+        assert_eq!(file.margin_x, 72);
+        assert!(!file.autosave);
+        assert!(file.line_wrap);
+        assert_eq!(file.mode, "split");
+        assert!(file.recent_paths.is_empty());
     }
 }
