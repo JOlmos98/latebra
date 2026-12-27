@@ -59,3 +59,8 @@ export function existingPaths(paths: string[]): Promise<string[]> {
 export function createExampleNote(text: string): Promise<OpenedNote> {
   return invoke<OpenedNote>("create_example_note", { text });
 }
+
+/** Open Documents/katex.md, or create it with `text` when it is missing. */
+export function openKatexGuide(text: string): Promise<OpenedNote> {
+  return invoke<OpenedNote>("open_katex_guide", { text });
+}

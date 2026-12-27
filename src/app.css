@@ -14,6 +14,8 @@
   --code-keyword: #2f5d50;
   --code-string: #8a4b2f;
   --code-comment: #5e5e58;
+  --mark: color-mix(in srgb, var(--accent) 24%, transparent);
+  --icon: currentColor;
   font-family: "Segoe UI", sans-serif;
   font-size: 15px;
   line-height: 1.45;
@@ -35,6 +37,29 @@
   --code-keyword: #8fbfa8;
   --code-string: #e0b080;
   --code-comment: #9a9a92;
+  --mark: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+  --bg: #262626;
+  --text: #c1cccc;
+  --text-muted: #888888;
+  --border: #4b4b4b;
+  --accent: #9c62a3;
+  --panel: #262626;
+  --editor-bg: #262626;
+  --preview-bg: #262626;
+  --bar: #262626;
+  --button: #262626;
+  --button-text: #c1cccc;
+  --button-active: #9c62a3;
+  --button-active-text: #262626;
+  --code-keyword: #9c62a3;
+  --code-string: color-mix(in srgb, #9c62a3 55%, #c1cccc);
+  --code-comment: #888888;
+  --mark: #685033;
+  --icon: #888888;
 }
 
 [data-theme="latebra"] {
@@ -55,6 +80,7 @@
   --code-keyword: #c9bba3;
   --code-string: #c4b59a;
   --code-comment: #8d826f;
+  --mark: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 [data-theme="custom"] {
@@ -67,6 +93,7 @@
   --code-string: var(--text-muted);
   --code-comment: var(--text-muted);
   --panel: var(--editor-bg);
+  --mark: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 * {
@@ -167,6 +194,7 @@ body {
   width: 1.1em;
   height: 1.1em;
   flex: none;
+  color: var(--icon);
 }
 
 .file-item-text {
@@ -604,6 +632,12 @@ body {
   color: var(--text-muted);
 }
 
+[data-theme="obsidian"] .cm-mark {
+  color: var(--text);
+  background: color-mix(in srgb, var(--mark) 55%, transparent);
+  border-radius: 3px;
+}
+
 .app .cm-code {
   font-family: Consolas, "Cascadia Mono", monospace;
   background: color-mix(in srgb, var(--text) 8%, transparent);
@@ -725,6 +759,7 @@ body {
 }
 
 [data-theme="dark"] .preview .math-error,
+[data-theme="obsidian"] .preview .math-error,
 [data-theme="latebra"] .preview .math-error,
 [style*="color-scheme:dark"] .preview .math-error {
   color: #ffb4ab;
@@ -733,7 +768,7 @@ body {
 .preview mark {
   padding: 0.05em 0.28em;
   border-radius: 0.35em;
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: var(--mark);
   color: inherit;
 }
 
@@ -758,9 +793,11 @@ body {
 }
 
 [data-theme="dark"] .preview .chart-error,
+[data-theme="obsidian"] .preview .chart-error,
 [data-theme="latebra"] .preview .chart-error,
 [style*="color-scheme:dark"] .preview .chart-error,
 [data-theme="dark"] .preview .chart-failed,
+[data-theme="obsidian"] .preview .chart-failed,
 [data-theme="latebra"] .preview .chart-failed,
 [style*="color-scheme:dark"] .preview .chart-failed {
   color: #ffb4ab;

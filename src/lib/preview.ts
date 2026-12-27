@@ -5,6 +5,7 @@ import hljs from "highlight.js/lib/common";
 import MarkdownIt, { type Env, type StateBlock, type StateCore, type StateInline, type Token } from "markdown-it";
 import taskLists from "markdown-it-task-lists";
 import { parseChart } from "$lib/charts";
+import { katexGuide, sampleNote } from "$lib/editor";
 
 /** Marks a formula slot. The real KaTeX HTML is written in after DOMPurify. */
 const slotOpen = "\uE000";
@@ -781,9 +782,25 @@ function assertPreview(source: string, includes: string[], excludes: string[], l
   }
 }
 
+/** Fail at startup in dev if a sample note or a KaTeX guide leaves a rejected formula. */
+function checkNotes(): void {
+  const langs = ["en", "es", "fr"] as const;
+  for (const lang of langs) {
+    const sample = renderPreview(sampleNote(lang));
+    if (!sample.includes("katex") || sample.includes("math-error")) {
+      throw new Error(`notes failed: sample ${lang} formula`);
+    }
+    const guide = renderPreview(katexGuide(lang));
+    if (!guide.includes("katex") || guide.includes("math-error")) {
+      throw new Error(`notes failed: KaTeX guide ${lang}`);
+    }
+  }
+}
+
 if (import.meta.env.DEV && typeof window !== "undefined") {
   checkBlankLines();
   checkMath();
+  checkNotes();
   checkTaskToggle();
   checkChartsAndMarks();
 }

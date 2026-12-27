@@ -10,6 +10,7 @@ fn main() {
                 "read_note",
                 "existing_paths",
                 "create_example_note",
+                "open_katex_guide",
                 "load_themes",
                 "save_themes",
                 "load_pdf",
