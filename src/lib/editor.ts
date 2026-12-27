@@ -5,7 +5,13 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { Lang } from "./i18n";
+import {
+  katexCompletionExtension,
+  setKatexPickHandler,
+  setKatexSuggest,
+} from "./katex-complete";
 import { moveLinesDown, moveLinesUp } from "./move-lines";
+import type { LatexSuggest } from "./settings";
 
 /** The notebook from the product sketch. Opening it is not an edit. */
 const sampleNotes: Record<Lang, string> = {
@@ -817,10 +823,44 @@ export function applyLineWrapToState(state: EditorState, on: boolean): EditorSta
   }).state;
 }
 
+/** KaTeX completion can change without rebuilding the rest of the editor. */
+const completeCompartment = new Compartment();
+
+/** Remember the KaTeX menu mode for the next editor state. */
+export function setKatexComplete(mode: LatexSuggest, recents: string[]): void {
+  setKatexSuggest(mode, recents);
+}
+
+/** Remember who stores a command picked from the KaTeX menu. */
+export function setKatexCompletePickHandler(handler: ((command: string) => void) | null): void {
+  setKatexPickHandler(handler);
+}
+
+/** Apply the KaTeX menu mode to a live editor. */
+export function applyKatexComplete(view: EditorView, mode: LatexSuggest, recents: string[]): void {
+  setKatexSuggest(mode, recents);
+  view.dispatch({
+    effects: completeCompartment.reconfigure(katexCompletionExtension()),
+  });
+}
+
+/** Apply the KaTeX menu mode to a saved tab state. */
+export function applyKatexCompleteToState(
+  state: EditorState,
+  mode: LatexSuggest,
+  recents: string[],
+): EditorState {
+  setKatexSuggest(mode, recents);
+  return state.update({
+    effects: completeCompartment.reconfigure(katexCompletionExtension()),
+  }).state;
+}
+
 /** Extensions shared by a fresh editor and a replaced document. */
 function editorExtensions(onChange: (text: string) => void): Extension[] {
   return [
     wrapCompartment.of(wrapExtension()),
+    completeCompartment.of(katexCompletionExtension()),
     drawSelection(),
     history(),
     keymap.of([

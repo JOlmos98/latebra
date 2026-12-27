@@ -3,6 +3,9 @@ import { inApp } from "$lib/files";
 
 export type ViewMode = "editor" | "preview" | "split";
 
+/** Which ten commands the KaTeX menu shows after a bare backslash. */
+export type LatexSuggest = "common" | "recent";
+
 /** Saved window settings. More fields can join this file later. */
 export type SettingsFile = {
   marginX: number;
@@ -15,6 +18,8 @@ export type SettingsFile = {
   numberHeadings: boolean;
   fontPercent: number;
   recentPaths: string[];
+  latexSuggest: LatexSuggest;
+  latexRecentCommands: string[];
 };
 
 export const defaultSettings: SettingsFile = {
@@ -28,6 +33,8 @@ export const defaultSettings: SettingsFile = {
   numberHeadings: false,
   fontPercent: 100,
   recentPaths: [],
+  latexSuggest: "common",
+  latexRecentCommands: [],
 };
 
 export const minMarginX = 16;
@@ -37,8 +44,10 @@ export const maxEditorShare = 0.8;
 export const minFontPercent = 50;
 export const maxFontPercent = 200;
 export const maxRecentPaths = 8;
+export const maxLatexRecentCommands = 10;
 
 const viewModes: ViewMode[] = ["editor", "preview", "split"];
+const latexSuggestModes: LatexSuggest[] = ["common", "recent"];
 
 /** Keep a side margin inside 16–120 px. Anything else stays at the last valid value. */
 export function clampMarginX(value: number, lastValid: number): number {
@@ -70,6 +79,46 @@ export function clampMode(value: unknown, lastValid: ViewMode): ViewMode {
     return value as ViewMode;
   }
   return lastValid;
+}
+
+/** A known KaTeX menu mode, or the default. */
+export function clampLatexSuggest(value: unknown): LatexSuggest {
+  if (typeof value === "string" && latexSuggestModes.includes(value as LatexSuggest)) {
+    return value as LatexSuggest;
+  }
+  return defaultSettings.latexSuggest;
+}
+
+/** Unique command names, newest first, at most ten. */
+export function normalizeLatexRecentCommands(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const commands: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    const command = item.trim();
+    if (!command.startsWith("\\") || command.length < 2) {
+      continue;
+    }
+    if (seen.has(command)) {
+      continue;
+    }
+    seen.add(command);
+    commands.push(command);
+    if (commands.length === maxLatexRecentCommands) {
+      break;
+    }
+  }
+  return commands;
+}
+
+/** Put this command first in the recent KaTeX list. */
+export function rememberLatexRecent(commands: string[], command: string): string[] {
+  return normalizeLatexRecentCommands([command, ...commands]);
 }
 
 /** Unique paths, newest first, at most eight. */
@@ -141,13 +190,15 @@ export function normalizeSettings(raw: Partial<SettingsFile> | null | undefined)
     numberHeadings: asBoolean(source.numberHeadings, defaultSettings.numberHeadings),
     fontPercent: clampFontPercent(Number(source.fontPercent), defaultSettings.fontPercent),
     recentPaths: normalizeRecentPaths(source.recentPaths),
+    latexSuggest: clampLatexSuggest(source.latexSuggest),
+    latexRecentCommands: normalizeLatexRecentCommands(source.latexRecentCommands),
   };
 }
 
 /** Saved settings. Outside the app this is the default file. */
 export function loadSettings(): Promise<SettingsFile> {
   if (!inApp()) {
-    return Promise.resolve({ ...defaultSettings, recentPaths: [] });
+    return Promise.resolve({ ...defaultSettings, recentPaths: [], latexRecentCommands: [] });
   }
   return invoke<SettingsFile>("load_settings").then((file) => normalizeSettings(file));
 }
@@ -210,6 +261,19 @@ function checkSettings(): void {
   }
   if (countWords("   ") !== 0) {
     throw new Error("settings failed: blank text has no words");
+  }
+  if (normalizeSettings({}).latexSuggest !== "common") {
+    throw new Error("settings failed: KaTeX suggestions start with the common commands");
+  }
+  if (clampLatexSuggest("nope") !== "common") {
+    throw new Error("settings failed: an unknown KaTeX menu mode should be the default");
+  }
+  const latexRecents = normalizeLatexRecentCommands(["\\frac", "\\frac", "frac", 1, ""]);
+  if (latexRecents.length !== 1 || latexRecents[0] !== "\\frac") {
+    throw new Error("settings failed: KaTeX recents should drop duplicates and junk");
+  }
+  if (rememberLatexRecent(["\\sqrt"], "\\frac")[0] !== "\\frac") {
+    throw new Error("settings failed: a remembered KaTeX command should come first");
   }
 }
 

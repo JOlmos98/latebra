@@ -4,6 +4,8 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import {
+    applyKatexComplete,
+    applyKatexCompleteToState,
     applyLineWrap,
     applyLineWrapToState,
     createEditorState,
@@ -11,6 +13,8 @@
     replaceDocument,
     katexGuide,
     sampleNote,
+    setKatexComplete,
+    setKatexCompletePickHandler,
     setLineWrap,
     showEditorState,
   } from "$lib/editor";
@@ -68,8 +72,10 @@
     loadSettings,
     maxMarginX,
     minMarginX,
+    rememberLatexRecent,
     rememberRecent,
     saveSettings,
+    type LatexSuggest,
     type SettingsFile,
     type ViewMode,
   } from "$lib/settings";
@@ -897,6 +903,7 @@
     editorView = view;
     untrack(() => {
       applyLineWrap(view, settings.lineWrap);
+      applyKatexComplete(view, settings.latexSuggest, settings.latexRecentCommands);
       const tab = activeTab;
       if (tab) {
         showTab(tab);
@@ -1019,6 +1026,13 @@
     const tab = activeTab;
     const title = tab ? windowTitle(noteName(tab.path), tab.dirty) : "Latebra";
     void getCurrentWindow().setTitle(title);
+  });
+
+  $effect(() => {
+    setKatexCompletePickHandler(rememberKatexCommand);
+    return () => {
+      setKatexCompletePickHandler(null);
+    };
   });
 
   $effect(() => {
@@ -1213,6 +1227,39 @@
     numberHeadings = file.numberHeadings;
     fontPercent = file.fontPercent;
     applyWrapEverywhere(file.lineWrap);
+    applyKatexEverywhere(file.latexSuggest, file.latexRecentCommands);
+  }
+
+  /** Put the KaTeX menu mode on the live editor and on every saved tab. */
+  function applyKatexEverywhere(mode: LatexSuggest, recents: string[]) {
+    setKatexComplete(mode, recents);
+    if (editorView) {
+      applyKatexComplete(editorView, mode, recents);
+    }
+    tabs = tabs.map((tab) => {
+      if (!tab.editorState) {
+        return tab;
+      }
+      return { ...tab, editorState: applyKatexCompleteToState(tab.editorState, mode, recents) };
+    });
+  }
+
+  /** Keep a command accepted from the KaTeX menu, newest first. */
+  function rememberKatexCommand(command: string) {
+    const latexRecentCommands = rememberLatexRecent(settings.latexRecentCommands, command);
+    settings = { ...settings, latexRecentCommands };
+    persistSettings();
+    setKatexComplete(settings.latexSuggest, latexRecentCommands);
+  }
+
+  /** Switch the ten commands shown after a bare backslash. */
+  function changeLatexSuggest(value: string) {
+    if (value !== "common" && value !== "recent") {
+      return;
+    }
+    settings = { ...settings, latexSuggest: value };
+    settingsTouched = true;
+    applyKatexEverywhere(value, settings.latexRecentCommands);
   }
 
   /** Turn wrap on or off in the live editor and in every saved tab. */
@@ -2203,6 +2250,16 @@
             onchange={(event) => toggleSetting("wordCount", event.currentTarget.checked)}
           />
           <span>{t(lang, "wordCount")}</span>
+        </label>
+        <label class="settings-stack">
+          <span>{t(lang, "latexSuggest")}</span>
+          <select
+            value={settings.latexSuggest}
+            onchange={(event) => changeLatexSuggest(event.currentTarget.value)}
+          >
+            <option value="common">{t(lang, "latexSuggestCommon")}</option>
+            <option value="recent">{t(lang, "latexSuggestRecent")}</option>
+          </select>
         </label>
         <div class="settings-actions">
           <button type="button" onclick={closeSettings}>{t(lang, "close")}</button>
