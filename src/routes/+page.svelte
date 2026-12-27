@@ -9,6 +9,7 @@
     createEditorState,
     mountEditor,
     replaceDocument,
+    katexGuide,
     sampleNote,
     setLineWrap,
     showEditorState,
@@ -20,6 +21,7 @@
     existingPaths,
     inApp,
     noteAlreadyOpen,
+    openKatexGuide,
     openNote,
     pickSaveNote,
     readNote,
@@ -91,6 +93,7 @@
     isBuiltIn,
     latebraName,
     lightName,
+    obsidianName,
     loadThemes,
     nextThemeName,
     parseColor,
@@ -165,7 +168,7 @@
     }
   }
 
-  /** Active theme name. Light, Dark, and Latebra are built in. Anything else is custom. */
+  /** Active theme name. Light, Dark, Obsidian, and Latebra are built in. Anything else is custom. */
   let activeTheme = $state(systemThemeName());
 
   /** Custom themes from themes.json. Empty until the file is read. */
@@ -183,6 +186,7 @@
   let themeNames = $derived([
     lightName,
     darkName,
+    obsidianName,
     latebraName,
     ...customThemes.map((theme) => theme.name),
   ]);
@@ -770,7 +774,21 @@
     }
     let opened: Awaited<ReturnType<typeof createExampleNote>>;
     try {
-      opened = await createExampleNote(sampleNote);
+      opened = await createExampleNote(sampleNote(lang));
+    } catch {
+      return;
+    }
+    await openOpenedNote(opened);
+  }
+
+  /** Open Documents/katex.md, creating it in the current language when it is missing. */
+  async function openKatexGuideNote() {
+    if (!inApp()) {
+      return;
+    }
+    let opened: Awaited<ReturnType<typeof openKatexGuide>>;
+    try {
+      opened = await openKatexGuide(katexGuide(lang));
     } catch {
       return;
     }
@@ -1690,6 +1708,16 @@
         >
           <IconFileDescription />
           {t(lang, "openExample")}
+        </button>
+        <button
+          type="button"
+          onclick={() => {
+            fileOpen = false;
+            void openKatexGuideNote();
+          }}
+        >
+          <IconFileDescription />
+          {t(lang, "openKatexGuide")}
         </button>
         <button type="button" onclick={openSettings}>
           <IconSettings />

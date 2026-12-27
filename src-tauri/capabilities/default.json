@@ -16,6 +16,7 @@
     "allow-read-note",
     "allow-existing-paths",
     "allow-create-example-note",
+    "allow-open-katex-guide",
     "allow-load-themes",
     "allow-save-themes",
     "allow-load-pdf",

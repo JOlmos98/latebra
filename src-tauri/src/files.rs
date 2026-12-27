@@ -80,15 +80,51 @@ pub async fn create_example_note(app: AppHandle, text: String) -> Result<OpenedN
 }
 
 fn create_example_note_sync(app: AppHandle, text: String) -> Result<OpenedNote, String> {
+    let dir = documents_dir(&app)?;
+    let path = next_untitled_path(&dir);
+    write_or_warn(&app, &path, &text)?;
+    let path = path_text(&path)?;
+    Ok(OpenedNote { path, text })
+}
+
+/// Open Documents/katex.md, or write `text` there when the file is missing.
+#[tauri::command]
+pub async fn open_katex_guide(app: AppHandle, text: String) -> Result<OpenedNote, String> {
+    run_dialog(move || open_katex_guide_sync(app, text)).await?
+}
+
+fn open_katex_guide_sync(app: AppHandle, text: String) -> Result<OpenedNote, String> {
+    let dir = documents_dir(&app)?;
+    match open_katex_in_dir(&dir, &text) {
+        Ok(note) => Ok(note),
+        Err(message) => {
+            show_error(&app, &message);
+            Err(message)
+        }
+    }
+}
+
+/// Documents folder, created when it is missing.
+fn documents_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .document_dir()
         .map_err(|_| "Could not find Documents.".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|err| i18n::could_not_save(&err))?;
-    let path = next_untitled_path(&dir);
-    write_or_warn(&app, &path, &text)?;
+    Ok(dir)
+}
+
+/// `katex.md` in `dir`. An existing file is read and left as it is.
+fn open_katex_in_dir(dir: &Path, text: &str) -> Result<OpenedNote, String> {
+    let path = dir.join("katex.md");
+    let kept = if path.is_file() {
+        read_utf8(&path)?
+    } else {
+        write_text(&path, text)?;
+        text.to_string()
+    };
     let path = path_text(&path)?;
-    Ok(OpenedNote { path, text })
+    Ok(OpenedNote { path, text: kept })
 }
 
 /// `Untitled.md`, then `Untitled-2.md`, `Untitled-3.md`, and so on.
@@ -257,7 +293,7 @@ fn show_error(app: &AppHandle, message: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{next_untitled_path, temp_beside, write_text};
+    use super::{next_untitled_path, open_katex_in_dir, temp_beside, write_text};
 
     #[test]
     fn write_replaces_the_file_and_removes_the_temp() {
@@ -290,5 +326,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(second.file_name().unwrap(), "Untitled-2.md");
+    }
+
+    #[test]
+    fn katex_guide_creates_once_and_then_keeps_the_file() {
+        let dir = std::env::temp_dir().join(format!("latebra-katex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let created = open_katex_in_dir(&dir, "guide\n").unwrap();
+        assert_eq!(
+            std::path::Path::new(&created.path).file_name().unwrap(),
+            "katex.md"
+        );
+        assert_eq!(created.text, "guide\n");
+
+        std::fs::write(&created.path, "edited\n").unwrap();
+        let opened = open_katex_in_dir(&dir, "guide\n").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(opened.text, "edited\n");
+        assert_eq!(opened.path, created.path);
     }
 }

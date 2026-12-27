@@ -5,7 +5,7 @@ export type Lang = "en" | "es" | "fr";
 
 const storageKey = "latebra-lang";
 
-/** Visible chrome. The note itself is not translated. */
+/** Visible chrome. The example note and the KaTeX guide follow the same language. */
 const en = {
   file: "File",
   editor: "Editor",
@@ -21,6 +21,7 @@ const en = {
   copied: "Copied!",
   exportPdf: "Export PDF",
   openExample: "Open example file",
+  openKatexGuide: "Open KaTeX guide",
   createFile: "Create file",
   openFile: "Open file",
   recents: "Recent",
@@ -105,6 +106,7 @@ const es: Record<MessageKey, string> = {
   copied: "¡Copiado!",
   exportPdf: "Exportar PDF",
   openExample: "Abrir fichero ejemplo",
+  openKatexGuide: "Abrir guía KaTeX",
   createFile: "Crear fichero",
   openFile: "Abrir fichero",
   recents: "Recientes",
@@ -187,6 +189,7 @@ const fr: Record<MessageKey, string> = {
   copied: "Copié !",
   exportPdf: "Exporter PDF",
   openExample: "Ouvrir le fichier d'exemple",
+  openKatexGuide: "Ouvrir le guide KaTeX",
   createFile: "Créer un fichier",
   openFile: "Ouvrir un fichier",
   recents: "Récents",

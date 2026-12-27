@@ -3,6 +3,7 @@ import { inApp } from "$lib/files";
 
 export const lightName = "Light";
 export const darkName = "Dark";
+export const obsidianName = "Obsidian";
 export const latebraName = "Latebra";
 
 export type ThemeColors = {
@@ -92,18 +93,21 @@ export function systemThemeName(): string {
   return lightName;
 }
 
-/** True for Light, Dark, and Latebra, which are not stored in the file. */
+/** True for Light, Dark, Obsidian, and Latebra, which are not stored in the file. */
 export function isBuiltIn(name: string): boolean {
-  return name === lightName || name === darkName || name === latebraName;
+  return name === lightName || name === darkName || name === obsidianName || name === latebraName;
 }
 
 /** data-theme value. A custom name uses the custom rules. */
-export function themeKind(active: string): "light" | "dark" | "latebra" | "custom" {
+export function themeKind(active: string): "light" | "dark" | "obsidian" | "latebra" | "custom" {
   if (active === darkName) {
     return "dark";
   }
   if (active === lightName) {
     return "light";
+  }
+  if (active === obsidianName) {
+    return "obsidian";
   }
   if (active === latebraName) {
     return "latebra";

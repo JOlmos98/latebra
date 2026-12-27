@@ -21,7 +21,7 @@ Hoy **Exportar PDF** rellena `.print-sheet` y llama a `window.print()`. El papel
 - Casillas y bloques de código visibles.
 - Si el número está activo, también sale en la primera página.
 - Papel A4. Margen 20 mm. Cuerpo 12 pt.
-- Familia tipográfica del tema activo. En Light, Dark y Latebra eso es Segoe UI; en un tema propio, la fuente de ese tema.
+- Familia tipográfica del tema activo. En Light, Dark, Obsidian y Latebra eso es Segoe UI; en un tema propio, la fuente de ese tema.
 - El zoom de pantalla (Ctrl +, −, 0) sigue fuera del PDF.
 
 ### Color y títulos
