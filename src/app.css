@@ -382,7 +382,8 @@ body {
 .pdf-dialog input[type="text"],
 .pdf-dialog input[type="number"],
 .pdf-dialog select,
-.settings-dialog input[type="number"] {
+.settings-dialog input[type="number"],
+.settings-dialog select {
   min-width: 0;
   font: inherit;
   color: var(--text);
@@ -390,6 +391,12 @@ body {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 4px 8px;
+}
+
+.settings-stack {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
 }
 
 .pdf-notice {
@@ -647,6 +654,21 @@ body {
 .app .cm-link {
   color: var(--accent);
   text-decoration: underline;
+}
+
+.app .cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.app .cm-tooltip-autocomplete ul li[aria-selected] {
+  background: var(--accent);
+  color: var(--button-active-text);
+}
+
+.app .cm-tooltip-autocomplete .cm-completionDetail {
+  color: var(--text-muted);
 }
 
 .preview {

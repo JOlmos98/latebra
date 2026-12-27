@@ -26,6 +26,10 @@ pub struct SettingsFile {
     pub font_percent: i32,
     #[serde(default)]
     pub recent_paths: Vec<String>,
+    #[serde(default = "default_latex_suggest")]
+    pub latex_suggest: String,
+    #[serde(default)]
+    pub latex_recent_commands: Vec<String>,
 }
 
 fn default_margin_x() -> i32 {
@@ -48,6 +52,10 @@ fn default_font_percent() -> i32 {
     100
 }
 
+fn default_latex_suggest() -> String {
+    "common".to_string()
+}
+
 impl Default for SettingsFile {
     fn default() -> Self {
         Self {
@@ -61,6 +69,8 @@ impl Default for SettingsFile {
             number_headings: false,
             font_percent: default_font_percent(),
             recent_paths: Vec::new(),
+            latex_suggest: default_latex_suggest(),
+            latex_recent_commands: Vec::new(),
         }
     }
 }
@@ -133,6 +143,8 @@ mod tests {
             number_headings: true,
             font_percent: 120,
             recent_paths: vec!["C:\\Notes\\a.md".to_string()],
+            latex_suggest: "recent".to_string(),
+            latex_recent_commands: vec!["\\frac".to_string(), "\\sqrt".to_string()],
         };
 
         write_settings(&path, &file).unwrap();
@@ -150,5 +162,7 @@ mod tests {
         assert!(file.line_wrap);
         assert_eq!(file.mode, "split");
         assert!(file.recent_paths.is_empty());
+        assert_eq!(file.latex_suggest, "common");
+        assert!(file.latex_recent_commands.is_empty());
     }
 }
