@@ -21,6 +21,26 @@
   line-height: 1.45;
 }
 
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f1;
+  --text: #1c1c1c;
+  --text-muted: #5e5e58;
+  --border: #d5d5cf;
+  --accent: #2f5d50;
+  --panel: #ffffff;
+  --bar: #ecece8;
+  --button: #ffffff;
+  --button-text: #1c1c1c;
+  --button-active: #2f5d50;
+  --button-active-text: #ffffff;
+  --code-keyword: #2f5d50;
+  --code-string: #8a4b2f;
+  --code-comment: #5e5e58;
+  --mark: color-mix(in srgb, var(--accent) 24%, transparent);
+  --icon: currentColor;
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
   --bg: #1b1b1b;
@@ -197,17 +217,17 @@ body {
   color: var(--icon);
 }
 
-.file-item-text {
+/* Stretch Save like the other menu buttons; disabled Save still shows the tooltip. */
+.file-save-wrap {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
 }
 
-.file-shortcut {
-  font-size: 12px;
-  line-height: 1.2;
-  color: var(--text-muted);
+.file-save-wrap button {
+  width: 100%;
+}
+
+.file-save-wrap button:disabled {
+  pointer-events: none;
 }
 
 .file-recents-label {
@@ -307,6 +327,19 @@ body {
   border-radius: 6px;
   background: transparent;
   cursor: pointer;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  color: var(--text);
+  font-size: calc(22px * var(--text-scale, 1));
+  pointer-events: none;
 }
 
 .pdf-overlay,
@@ -669,6 +702,55 @@ body {
 
 .app .cm-tooltip-autocomplete .cm-completionDetail {
   color: var(--text-muted);
+}
+
+.app .cm-panels {
+  background: var(--editor-bg, var(--panel));
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.app .cm-panel.cm-search {
+  padding: 8px 28px 8px 10px;
+  background: var(--bar);
+  color: var(--text);
+}
+
+.app .cm-panel.cm-search input[type="text"],
+.app .cm-panel.cm-search input:not([type]) {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.app .cm-editor .cm-panel.cm-search button {
+  color: var(--button-text);
+  background: var(--button);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.app .cm-editor .cm-panel.cm-search button[name="close"] {
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  padding: 0 4px;
+}
+
+.app .cm-panel.cm-search label {
+  color: var(--text-muted);
+}
+
+.app .cm-searchMatch {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.app .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--accent) 52%, transparent);
 }
 
 .preview {

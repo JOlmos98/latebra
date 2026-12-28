@@ -1,10 +1,17 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import {
+  closeSearchPanel,
+  findNext,
+  findPrevious,
+  openSearchPanel,
+  search,
+} from "@codemirror/search";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import type { Lang } from "./i18n";
+import { editorSearchPhrases, type Lang } from "./i18n";
 import {
   katexCompletionExtension,
   setKatexPickHandler,
@@ -794,6 +801,45 @@ const wrapCompartment = new Compartment();
 /** Whether new editor states wrap long lines. Settings start this on. */
 let lineWrapOn = true;
 
+/** Whether new editor states ask the system to check spelling. Settings start this off. */
+let spellcheckOn = false;
+
+/** Interface language the spell checker should use. */
+let spellLang: Lang = "en";
+
+/** Spell check can change without rebuilding the rest of the editor. */
+const spellCompartment = new Compartment();
+
+/** Spell check and its language for the content element. */
+function spellExtension(): Extension {
+  return EditorView.contentAttributes.of({
+    spellcheck: spellcheckOn ? "true" : "false",
+    lang: spellLang,
+  });
+}
+
+/** Remember spell check for the next editor state. */
+export function setSpellcheck(on: boolean, lang: Lang): void {
+  spellcheckOn = on;
+  spellLang = lang;
+}
+
+/** Turn spell check on or off in a live editor. */
+export function applySpellcheck(view: EditorView, on: boolean, lang: Lang): void {
+  setSpellcheck(on, lang);
+  view.dispatch({
+    effects: spellCompartment.reconfigure(spellExtension()),
+  });
+}
+
+/** Turn spell check on or off in a saved tab state. */
+export function applySpellcheckToState(state: EditorState, on: boolean, lang: Lang): EditorState {
+  setSpellcheck(on, lang);
+  return state.update({
+    effects: spellCompartment.reconfigure(spellExtension()),
+  }).state;
+}
+
 /** The wrap extension for the current setting. Empty means long lines stay long. */
 function wrapExtension(): Extension {
   if (lineWrapOn) {
@@ -856,11 +902,67 @@ export function applyKatexCompleteToState(
   }).state;
 }
 
+/** Search panel phrases can change without rebuilding the rest of the editor. */
+const phrasesCompartment = new Compartment();
+
+/** Language of the search panel. New editor states read this. */
+let searchLang: Lang = "en";
+
+/** Phrases for the current interface language. */
+function phrasesExtension(): Extension {
+  return EditorState.phrases.of(editorSearchPhrases(searchLang));
+}
+
+/** Remember the search panel language for the next editor state. */
+export function setSearchLang(lang: Lang): void {
+  searchLang = lang;
+}
+
+/** Put the search panel in this language on a live editor. */
+export function applySearchPhrases(view: EditorView, lang: Lang): void {
+  searchLang = lang;
+  view.dispatch({
+    effects: phrasesCompartment.reconfigure(phrasesExtension()),
+  });
+}
+
+/** Put the search panel in this language on a saved tab state. */
+export function applySearchPhrasesToState(state: EditorState, lang: Lang): EditorState {
+  searchLang = lang;
+  return state.update({
+    effects: phrasesCompartment.reconfigure(phrasesExtension()),
+  }).state;
+}
+
+/** Open the find panel and focus the query field. */
+export function openFind(view: EditorView): void {
+  openSearchPanel(view);
+}
+
+/** Open the find panel and focus the replace field. */
+export function openReplace(view: EditorView): void {
+  openSearchPanel(view);
+  const field = view.dom.querySelector(".cm-panel.cm-search input[name=replace]");
+  if (field instanceof HTMLInputElement) {
+    field.focus();
+    field.select();
+  }
+}
+
+/** Ctrl+H opens replace. The official search keymap has no Mod-h binding. */
+function openReplaceKey(view: EditorView): boolean {
+  openReplace(view);
+  return true;
+}
+
 /** Extensions shared by a fresh editor and a replaced document. */
 function editorExtensions(onChange: (text: string) => void): Extension[] {
   return [
     wrapCompartment.of(wrapExtension()),
+    spellCompartment.of(spellExtension()),
     completeCompartment.of(katexCompletionExtension()),
+    phrasesCompartment.of(phrasesExtension()),
+    search({ top: true }),
     drawSelection(),
     history(),
     keymap.of([
@@ -868,6 +970,11 @@ function editorExtensions(onChange: (text: string) => void): Extension[] {
       { key: "Alt-ArrowDown", run: moveLinesDown, preventDefault: true },
       { key: "Shift-Alt-ArrowUp", run: leaveLine, preventDefault: true },
       { key: "Shift-Alt-ArrowDown", run: leaveLine, preventDefault: true },
+      { key: "Mod-f", run: openSearchPanel, scope: "editor search-panel" },
+      { key: "Mod-h", run: openReplaceKey, scope: "editor search-panel", preventDefault: true },
+      { key: "F3", run: findNext, shift: findPrevious, scope: "editor search-panel", preventDefault: true },
+      { key: "Mod-g", run: findNext, shift: findPrevious, scope: "editor search-panel", preventDefault: true },
+      { key: "Escape", run: closeSearchPanel, scope: "editor search-panel" },
       ...defaultKeymap,
       ...historyKeymap,
       indentWithTab,

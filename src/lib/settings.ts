@@ -12,12 +12,14 @@ export type SettingsFile = {
   autosave: boolean;
   lineWrap: boolean;
   wordCount: boolean;
+  spellcheck: boolean;
   mode: ViewMode;
   editorShare: number;
   syncScroll: boolean;
   numberHeadings: boolean;
   fontPercent: number;
   recentPaths: string[];
+  lastFolder: string;
   latexSuggest: LatexSuggest;
   latexRecentCommands: string[];
 };
@@ -27,12 +29,14 @@ export const defaultSettings: SettingsFile = {
   autosave: false,
   lineWrap: true,
   wordCount: false,
+  spellcheck: false,
   mode: "split",
   editorShare: 0.5,
   syncScroll: true,
   numberHeadings: false,
   fontPercent: 100,
   recentPaths: [],
+  lastFolder: "",
   latexSuggest: "common",
   latexRecentCommands: [],
 };
@@ -154,6 +158,30 @@ export function rememberRecent(paths: string[], path: string): string[] {
   return normalizeRecentPaths([path, ...paths]);
 }
 
+/** Folder that holds this file. Empty when the path has no folder. */
+export function folderOf(path: string): string {
+  const trimmed = path.trim();
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (slash < 0) {
+    return "";
+  }
+  if (slash === 0) {
+    return trimmed.slice(0, 1);
+  }
+  if (slash === 2 && trimmed.charAt(1) === ":") {
+    return trimmed.slice(0, 3);
+  }
+  return trimmed.slice(0, slash);
+}
+
+/** Keep a saved folder path. Anything else is empty. */
+export function normalizeLastFolder(raw: unknown): string {
+  if (typeof raw !== "string") {
+    return "";
+  }
+  return raw.trim();
+}
+
 /** Drop one path from the recent list. */
 export function forgetRecent(paths: string[], path: string): string[] {
   const key = path.toLowerCase();
@@ -184,12 +212,14 @@ export function normalizeSettings(raw: Partial<SettingsFile> | null | undefined)
     autosave: asBoolean(source.autosave, defaultSettings.autosave),
     lineWrap: asBoolean(source.lineWrap, defaultSettings.lineWrap),
     wordCount: asBoolean(source.wordCount, defaultSettings.wordCount),
+    spellcheck: asBoolean(source.spellcheck, defaultSettings.spellcheck),
     mode: clampMode(source.mode, defaultSettings.mode),
     editorShare: clampEditorShare(Number(source.editorShare), defaultSettings.editorShare),
     syncScroll: asBoolean(source.syncScroll, defaultSettings.syncScroll),
     numberHeadings: asBoolean(source.numberHeadings, defaultSettings.numberHeadings),
     fontPercent: clampFontPercent(Number(source.fontPercent), defaultSettings.fontPercent),
     recentPaths: normalizeRecentPaths(source.recentPaths),
+    lastFolder: normalizeLastFolder(source.lastFolder),
     latexSuggest: clampLatexSuggest(source.latexSuggest),
     latexRecentCommands: normalizeLatexRecentCommands(source.latexRecentCommands),
   };
@@ -198,7 +228,12 @@ export function normalizeSettings(raw: Partial<SettingsFile> | null | undefined)
 /** Saved settings. Outside the app this is the default file. */
 export function loadSettings(): Promise<SettingsFile> {
   if (!inApp()) {
-    return Promise.resolve({ ...defaultSettings, recentPaths: [], latexRecentCommands: [] });
+    return Promise.resolve({
+      ...defaultSettings,
+      recentPaths: [],
+      lastFolder: "",
+      latexRecentCommands: [],
+    });
   }
   return invoke<SettingsFile>("load_settings").then((file) => normalizeSettings(file));
 }
@@ -240,6 +275,9 @@ function checkSettings(): void {
   if (normalizeSettings({}).lineWrap !== true) {
     throw new Error("settings failed: line wrap starts on");
   }
+  if (normalizeSettings({}).spellcheck !== false) {
+    throw new Error("settings failed: spellcheck starts off");
+  }
   if (clampMode("nope", "split") !== "split") {
     throw new Error("settings failed: an unknown mode should keep the last valid value");
   }
@@ -255,6 +293,12 @@ function checkSettings(): void {
   }
   if (rememberRecent(["B.md"], "A.md")[0] !== "A.md") {
     throw new Error("settings failed: a remembered path should come first");
+  }
+  if (folderOf("C:\\Notes\\a.md") !== "C:\\Notes" || folderOf("/tmp/a.md") !== "/tmp") {
+    throw new Error("settings failed: folder of a path");
+  }
+  if (normalizeSettings({}).lastFolder !== "") {
+    throw new Error("settings failed: last folder starts empty");
   }
   if (countWords("  one two  ") !== 2) {
     throw new Error("settings failed: word count");

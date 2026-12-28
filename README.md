@@ -7,6 +7,7 @@ The GitHub release includes the Windows and Linux installers.
 ## What it does
 
 - Create, open, and save `.md`, `.markdown`, and `.txt`.
+- Drop those files onto the window to open them.
 - Several notes open in tabs.
 - Editor, preview, and split modes, with an adjustable editor width.
 - Live preview, with code highlighting, task checkboxes, LaTeX formulas, `==underline==` markup, and charts in a `chart` block.
@@ -14,11 +15,12 @@ The GitHub release includes the Windows and Linux installers.
 - Number headings in the preview.
 - Light, dark, Obsidian, and Latebra themes, plus custom themes.
 - Interface in English, Spanish, and French.
+- Optional spell check in the editor, following the interface language. It starts off.
 - Zoom the editor and the preview with `Ctrl +`, `Ctrl -`, and `Ctrl 0`.
 - Export PDF, with a dialog for header, footer, margins, and page numbers.
 - Warn if there are unsaved changes.
 
-File shortcuts: `Ctrl+N`, `Ctrl+O`, `Ctrl+S`. `Ctrl+W` closes the tab. `Alt` with the up or down arrow moves the line or the paragraph.
+File shortcuts: `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`. `Ctrl+W` closes the tab. `Ctrl+F` finds in the note, `Ctrl+H` replaces, and `F3` goes to the next match. `Alt` with the up or down arrow moves the line or the paragraph.
 
 ## Start
 
@@ -58,6 +60,7 @@ La release de GitHub incluye los instaladores de Windows y de Linux.
 ## Qué hace
 
 - Crear, abrir y guardar `.md`, `.markdown` y `.txt`.
+- Arrastrar esos ficheros a la ventana para abrirlos.
 - Varias notas abiertas en pestañas.
 - Modos editor, preview y split, con el ancho del editor ajustable.
 - Vista previa en vivo, con resaltado de código, casillas de tareas, fórmulas LaTeX, subrayado `==así==` y gráficos en un bloque `chart`.
@@ -65,11 +68,12 @@ La release de GitHub incluye los instaladores de Windows y de Linux.
 - Numerar títulos en la preview.
 - Temas claro, oscuro, Obsidian y Latebra, más temas propios.
 - Interfaz en inglés, español y francés.
+- Corrector opcional en el editor, con el idioma de la interfaz. Empieza apagado.
 - Zoom del editor y de la preview con `Ctrl +`, `Ctrl -` y `Ctrl 0`.
 - Exportar PDF, con diálogo de encabezado, pie, márgenes y número de página.
 - Aviso si hay cambios sin guardar.
 
-Atajos de archivo: `Ctrl+N`, `Ctrl+O`, `Ctrl+S`. `Ctrl+W` cierra la pestaña. `Alt` con flecha arriba o abajo mueve la línea o el párrafo.
+Atajos de archivo: `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`. `Ctrl+W` cierra la pestaña. `Ctrl+F` busca en la nota, `Ctrl+H` reemplaza y `F3` va a la siguiente coincidencia. `Alt` con flecha arriba o abajo mueve la línea o el párrafo.
 
 ## Arrancar
 

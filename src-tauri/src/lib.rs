@@ -6,7 +6,7 @@ mod themes;
 
 use files::{
     ask_unsaved, create_example_note, existing_paths, note_already_open, open_katex_guide,
-    open_note, pick_save_note, read_note, write_note,
+    open_note, pick_save_note, read_dropped_note, read_note, write_note,
 };
 use pdf::{load_pdf, print_note, save_pdf};
 use settings::{load_settings, save_settings};
@@ -24,6 +24,7 @@ pub fn run() {
             note_already_open,
             ask_unsaved,
             read_note,
+            read_dropped_note,
             existing_paths,
             create_example_note,
             open_katex_guide,

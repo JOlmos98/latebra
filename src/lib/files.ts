@@ -13,8 +13,8 @@ export function inApp(): boolean {
 }
 
 /** Pick a file and read it. Null means the person cancelled. */
-export function openNote(): Promise<OpenedNote | null> {
-  return invoke<OpenedNote | null>("open_note");
+export function openNote(lastFolder: string): Promise<OpenedNote | null> {
+  return invoke<OpenedNote | null>("open_note", { lastFolder });
 }
 
 /** Write the note to a path it already has. */
@@ -28,8 +28,8 @@ export function writeNoteQuiet(path: string, text: string): Promise<void> {
 }
 
 /** Ask for a path without writing. Null means the person cancelled. */
-export function pickSaveNote(suggestedName: string): Promise<string | null> {
-  return invoke<string | null>("pick_save_note", { suggestedName });
+export function pickSaveNote(suggestedName: string, lastFolder: string): Promise<string | null> {
+  return invoke<string | null>("pick_save_note", { suggestedName, lastFolder });
 }
 
 /** Native notice that this path is already open in another tab. */
@@ -45,6 +45,38 @@ export function askUnsaved(name: string): Promise<UnsavedChoice> {
 /** Read a path that is already known. A missing file fails. */
 export function readNote(path: string): Promise<OpenedNote> {
   return invoke<OpenedNote>("read_note", { path });
+}
+
+/** Read a dropped note. A bad file shows the same error as Open. */
+export function readDroppedNote(path: string): Promise<OpenedNote> {
+  return invoke<OpenedNote>("read_dropped_note", { path });
+}
+
+/** True for `.md`, `.markdown`, and `.txt`, ignoring case. */
+export function isNotePath(path: string): boolean {
+  const trimmed = path.trim();
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const name = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  const dot = name.lastIndexOf(".");
+  if (dot < 0 || dot === name.length - 1) {
+    return false;
+  }
+  const ext = name.slice(dot + 1).toLowerCase();
+  return ext === "md" || ext === "markdown" || ext === "txt";
+}
+
+/** Fail at startup in dev if a drop would accept the wrong file. */
+function checkNotePath(): void {
+  if (!isNotePath("C:\\Notes\\A.md") || !isNotePath("/tmp/B.MARKDOWN") || !isNotePath("c.txt")) {
+    throw new Error("files failed: drop should accept md, markdown, and txt");
+  }
+  if (isNotePath("photo.png") || isNotePath("notes.md.bak") || isNotePath("folder")) {
+    throw new Error("files failed: drop should ignore other files");
+  }
+}
+
+if (import.meta.env.DEV && typeof window !== "undefined") {
+  checkNotePath();
 }
 
 /** Paths that still exist as files. */

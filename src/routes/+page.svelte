@@ -8,14 +8,22 @@
     applyKatexCompleteToState,
     applyLineWrap,
     applyLineWrapToState,
+    applySearchPhrases,
+    applySpellcheck,
+    applySpellcheckToState,
+    applySearchPhrasesToState,
     createEditorState,
     mountEditor,
+    openFind,
+    openReplace,
     replaceDocument,
     katexGuide,
     sampleNote,
     setKatexComplete,
     setKatexCompletePickHandler,
     setLineWrap,
+    setSearchLang,
+    setSpellcheck,
     showEditorState,
   } from "$lib/editor";
   import { nextFontPercent } from "$lib/font-zoom";
@@ -24,10 +32,12 @@
     createExampleNote,
     existingPaths,
     inApp,
+    isNotePath,
     noteAlreadyOpen,
     openKatexGuide,
     openNote,
     pickSaveNote,
+    readDroppedNote,
     readNote,
     writeNote,
     writeNoteQuiet,
@@ -68,6 +78,7 @@
     clampMarginX,
     countWords,
     defaultSettings,
+    folderOf,
     forgetRecent,
     loadSettings,
     maxMarginX,
@@ -105,7 +116,6 @@
     parseColor,
     resolvedActive,
     saveThemes,
-    systemThemeName,
     themeKind,
   } from "$lib/theme";
   import "../app.css";
@@ -175,7 +185,7 @@
   }
 
   /** Active theme name. Light, Dark, Obsidian, and Latebra are built in. Anything else is custom. */
-  let activeTheme = $state(systemThemeName());
+  let activeTheme = $state(darkName);
 
   /** Custom themes from themes.json. Empty until the file is read. */
   let customThemes = $state<CustomTheme[]>([]);
@@ -205,6 +215,7 @@
 
   /** UI language. Saved choice, or the system language on the first visit. */
   let lang = $state<Lang>(readLanguage());
+  setSearchLang(readLanguage());
 
   /** Language panel. The language button opens and closes it. */
   let langOpen = $state(false);
@@ -278,6 +289,22 @@
     lang = next;
     saveLanguage(next);
     langOpen = false;
+    applySearchPhrasesEverywhere(next);
+    applySpellcheckEverywhere(settings.spellcheck, next);
+  }
+
+  /** Put the search panel language on the live editor and on every saved tab. */
+  function applySearchPhrasesEverywhere(next: Lang) {
+    setSearchLang(next);
+    if (editorView) {
+      applySearchPhrases(editorView, next);
+    }
+    tabs = tabs.map((tab) => {
+      if (!tab.editorState) {
+        return tab;
+      }
+      return { ...tab, editorState: applySearchPhrasesToState(tab.editorState, next) };
+    });
   }
 
   /** Text in a color field before it is accepted. Absent means show the saved hex. */
@@ -339,11 +366,11 @@
     persistThemes();
   }
 
-  /** Drop a custom theme. The one on screen falls back to the system theme. */
+  /** Drop a custom theme. The one on screen falls back to Dark. */
   function deleteTheme(name: string) {
     customThemes = customThemes.filter((theme) => theme.name !== name);
     if (activeTheme === name) {
-      activeTheme = systemThemeName();
+      activeTheme = darkName;
     }
     persistThemes();
   }
@@ -456,6 +483,18 @@
 
   /** Set once a close has been accepted, so the next request does not ask again. */
   let closing = false;
+
+  /** True while a file is dragged over the window. */
+  let dropOver = $state(false);
+
+  /** True after settings.json has been read, or the read has failed. */
+  let settingsReady = false;
+
+  /** Dropped note paths waiting for settings, or for the previous drop to finish. */
+  let dropQueue: string[] = [];
+
+  /** True while dropped notes are being opened, so a second drop waits its turn. */
+  let dropBusy = false;
 
   /** File name for the save question, or Untitled when the note has no path. */
   function noteName(path: string | null): string {
@@ -582,9 +621,14 @@
     view.focus();
   }
 
-  /** Remember this path and drop missing files from the list. */
+  /** Remember this path, its folder, and drop missing files from the list. */
   function rememberPath(path: string) {
-    settings = { ...settings, recentPaths: rememberRecent(settings.recentPaths, path) };
+    const folder = folderOf(path);
+    settings = {
+      ...settings,
+      recentPaths: rememberRecent(settings.recentPaths, path),
+      lastFolder: folder || settings.lastFolder,
+    };
     persistSettings();
   }
 
@@ -658,7 +702,7 @@
     const text = tab.text;
     let path: string | null;
     try {
-      path = await pickSaveNote(suggestedFileName(tab.path));
+      path = await pickSaveNote(suggestedFileName(tab.path), settings.lastFolder);
     } catch {
       return false;
     }
@@ -710,7 +754,7 @@
     }
     let path: string | null;
     try {
-      path = await pickSaveNote("untitled.md");
+      path = await pickSaveNote("untitled.md", settings.lastFolder);
     } catch {
       return;
     }
@@ -747,7 +791,7 @@
     }
     let opened: Awaited<ReturnType<typeof openNote>>;
     try {
-      opened = await openNote();
+      opened = await openNote(settings.lastFolder);
     } catch {
       return;
     }
@@ -771,6 +815,57 @@
     activeId = tab.id;
     rememberPath(opened.path);
     await revealTab(tab);
+  }
+
+  /** True when at least one dragged path is a note Latebra can open. */
+  function dropHasNote(paths: string[]): boolean {
+    return paths.some((path) => isNotePath(path));
+  }
+
+  /** Queue dropped notes and open them once settings are on screen. Folders stay out. */
+  async function enqueueDroppedNotes(paths: string[]) {
+    const notes = paths.filter((path) => isNotePath(path));
+    if (notes.length === 0) {
+      return;
+    }
+    let files: string[];
+    try {
+      files = await existingPaths(notes);
+    } catch {
+      return;
+    }
+    for (const path of files) {
+      dropQueue.push(path);
+    }
+    await drainDroppedNotes();
+  }
+
+  /** Open queued drops in order. A bad file shows an error and the rest continue. */
+  async function drainDroppedNotes() {
+    if (!settingsReady || dropBusy) {
+      return;
+    }
+    dropBusy = true;
+    try {
+      while (dropQueue.length > 0) {
+        const path = dropQueue.shift();
+        if (!path) {
+          break;
+        }
+        let opened: Awaited<ReturnType<typeof readDroppedNote>>;
+        try {
+          opened = await readDroppedNote(path);
+        } catch {
+          continue;
+        }
+        await openOpenedNote(opened);
+      }
+    } finally {
+      dropBusy = false;
+    }
+    if (dropQueue.length > 0) {
+      await drainDroppedNotes();
+    }
   }
 
   /** Write the sample note to a free Untitled name in Documents and open it. */
@@ -903,7 +998,9 @@
     editorView = view;
     untrack(() => {
       applyLineWrap(view, settings.lineWrap);
+      applySpellcheck(view, settings.spellcheck, lang);
       applyKatexComplete(view, settings.latexSuggest, settings.latexRecentCommands);
+      applySearchPhrases(view, lang);
       const tab = activeTab;
       if (tab) {
         showTab(tab);
@@ -934,7 +1031,27 @@
   /** Shared editor and preview font, as a percent of 15px. Starts at 100. */
   let fontPercent = $state(100);
 
-  /** File shortcuts, Ctrl+W, and zoom. Capture so the editor and the WebView do not eat them. */
+  /** Open find or replace on the current note. Preview first switches to split. */
+  async function openNoteSearch(replace: boolean) {
+    if (!hasNote || pdfOpen || settingsOpen) {
+      return;
+    }
+    if (mode === "preview") {
+      chooseMode("split");
+      await tick();
+    }
+    const view = editorView;
+    if (!view) {
+      return;
+    }
+    if (replace) {
+      openReplace(view);
+      return;
+    }
+    openFind(view);
+  }
+
+  /** File shortcuts, Ctrl+W, find, replace, and zoom. Capture so the editor and the WebView do not eat them. */
   $effect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey) {
@@ -951,12 +1068,22 @@
         }
         if (key === "s") {
           event.preventDefault();
+          if (event.shiftKey) {
+            void saveAsCurrent();
+            return;
+          }
           void saveCurrent();
           return;
         }
         if (key === "w") {
           event.preventDefault();
           void closeTabById(activeId);
+          return;
+        }
+        if ((key === "f" || key === "h") && !event.altKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          void openNoteSearch(key === "h");
           return;
         }
       }
@@ -1011,6 +1138,42 @@
     return () => {
       alive = false;
       stopClose?.();
+    };
+  });
+
+  $effect(() => {
+    if (!inApp()) {
+      return;
+    }
+    let alive = true;
+    let stopDrop: (() => void) | undefined;
+
+    getCurrentWindow()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter") {
+          dropOver = dropHasNote(event.payload.paths);
+          return;
+        }
+        if (event.payload.type === "over") {
+          return;
+        }
+        dropOver = false;
+        if (event.payload.type === "drop") {
+          void enqueueDroppedNotes(event.payload.paths);
+        }
+      })
+      .then((stop) => {
+        if (!alive) {
+          stop();
+          return;
+        }
+        stopDrop = stop;
+      });
+
+    return () => {
+      alive = false;
+      dropOver = false;
+      stopDrop?.();
     };
   });
 
@@ -1070,7 +1233,14 @@
         applyLoadedSettings(file);
         void pruneRecents();
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!alive) {
+          return;
+        }
+        settingsReady = true;
+        void drainDroppedNotes();
+      });
     return () => {
       alive = false;
     };
@@ -1227,6 +1397,7 @@
     numberHeadings = file.numberHeadings;
     fontPercent = file.fontPercent;
     applyWrapEverywhere(file.lineWrap);
+    applySpellcheckEverywhere(file.spellcheck, lang);
     applyKatexEverywhere(file.latexSuggest, file.latexRecentCommands);
   }
 
@@ -1262,6 +1433,20 @@
     applyKatexEverywhere(value, settings.latexRecentCommands);
   }
 
+  /** Turn spell check on or off, in the interface language, on the live editor and every saved tab. */
+  function applySpellcheckEverywhere(on: boolean, next: Lang) {
+    setSpellcheck(on, next);
+    if (editorView) {
+      applySpellcheck(editorView, on, next);
+    }
+    tabs = tabs.map((tab) => {
+      if (!tab.editorState) {
+        return tab;
+      }
+      return { ...tab, editorState: applySpellcheckToState(tab.editorState, on, next) };
+    });
+  }
+
   /** Turn wrap on or off in the live editor and in every saved tab. */
   function applyWrapEverywhere(on: boolean) {
     setLineWrap(on);
@@ -1287,11 +1472,14 @@
   }
 
   /** Flip one settings checkbox and apply it at once. */
-  function toggleSetting(key: "autosave" | "lineWrap" | "wordCount", on: boolean) {
+  function toggleSetting(key: "autosave" | "lineWrap" | "wordCount" | "spellcheck", on: boolean) {
     settings = { ...settings, [key]: on };
     settingsTouched = true;
     if (key === "lineWrap") {
       applyWrapEverywhere(on);
+    }
+    if (key === "spellcheck") {
+      applySpellcheckEverywhere(on, lang);
     }
   }
 
@@ -1555,20 +1743,54 @@
       return;
     }
     const link = target.closest("a");
-    if (!link) {
+    if (link) {
+      event.preventDefault();
+
+      const href = link.getAttribute("href") ?? "";
+      const isWebLink = href.startsWith("http://") || href.startsWith("https://");
+      if (!isWebLink) {
+        return;
+      }
+
+      openUrl(href).catch(() => {
+        window.open(href, "_blank", "noopener");
+      });
       return;
     }
-    event.preventDefault();
+    if (event.type === "click") {
+      void jumpPreviewHeading(event);
+    }
+  }
 
-    const href = link.getAttribute("href") ?? "";
-    const isWebLink = href.startsWith("http://") || href.startsWith("https://");
-    if (!isWebLink) {
+  /** Put the cursor on the source line of a preview heading. Preview first switches to split. */
+  async function jumpPreviewHeading(event: MouseEvent) {
+    const target = event.target;
+    if (!(target instanceof Element)) {
       return;
     }
-
-    openUrl(href).catch(() => {
-      window.open(href, "_blank", "noopener");
+    const heading = target.closest("h1, h2, h3, h4, h5, h6");
+    if (!heading) {
+      return;
+    }
+    const lineText = heading.getAttribute("data-line") ?? "";
+    const line = Number(lineText);
+    if (!Number.isInteger(line) || line < 1) {
+      return;
+    }
+    if (mode === "preview") {
+      chooseMode("split");
+      await tick();
+    }
+    const view = editorView;
+    if (!view || line > view.state.doc.lines) {
+      return;
+    }
+    const lineAt = view.state.doc.line(line);
+    view.dispatch({
+      selection: { anchor: lineAt.from },
+      effects: EditorView.scrollIntoView(lineAt.from, { y: "center" }),
     });
+    view.focus();
   }
 
   /** Catch task and link clicks inside the rendered note, including Enter on a focused link. */
@@ -1676,46 +1898,43 @@
       <div class="file-panel" aria-label={t(lang, "file")}>
         <button
           type="button"
+          title="Ctrl+N"
           onclick={() => {
             fileOpen = false;
             void newNote();
           }}
         >
           <IconFilePlus />
-          <span class="file-item-text">
-            {t(lang, "new")}
-            <span class="file-shortcut">Ctrl+N</span>
-          </span>
+          {t(lang, "new")}
         </button>
         <button
           type="button"
+          title="Ctrl+O"
           onclick={() => {
             fileOpen = false;
             void openFile();
           }}
         >
           <IconFolderOpen />
-          <span class="file-item-text">
-            {t(lang, "open")}
-            <span class="file-shortcut">Ctrl+O</span>
-          </span>
+          {t(lang, "open")}
         </button>
-        <button
-          type="button"
-          disabled={!hasNote}
-          onclick={() => {
-            fileOpen = false;
-            void saveCurrent();
-          }}
-        >
-          <IconDeviceFloppy />
-          <span class="file-item-text">
+        <span class="file-save-wrap" title="Ctrl+S">
+          <button
+            type="button"
+            title="Ctrl+S"
+            disabled={!hasNote}
+            onclick={() => {
+              fileOpen = false;
+              void saveCurrent();
+            }}
+          >
+            <IconDeviceFloppy />
             {t(lang, "save")}
-            <span class="file-shortcut">Ctrl+S</span>
-          </span>
-        </button>
+          </button>
+        </span>
         <button
           type="button"
+          title="Ctrl+Shift+S"
           disabled={!hasNote}
           onclick={() => {
             fileOpen = false;
@@ -2251,6 +2470,14 @@
           />
           <span>{t(lang, "wordCount")}</span>
         </label>
+        <label class="settings-check">
+          <input
+            type="checkbox"
+            checked={settings.spellcheck}
+            onchange={(event) => toggleSetting("spellcheck", event.currentTarget.checked)}
+          />
+          <span>{t(lang, "spellcheck")}</span>
+        </label>
         <label class="settings-stack">
           <span>{t(lang, "latexSuggest")}</span>
           <select
@@ -2266,6 +2493,9 @@
         </div>
       </div>
     </div>
+  {/if}
+  {#if dropOver}
+    <div class="drop-overlay" aria-live="polite">{t(lang, "dropToOpen")}</div>
   {/if}
 </div>
 
