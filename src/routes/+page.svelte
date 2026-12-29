@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { EditorView } from "@codemirror/view";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import {
@@ -39,6 +40,7 @@
     pickSaveNote,
     readDroppedNote,
     readNote,
+    takeOpenedPaths,
     writeNote,
     writeNoteQuiet,
   } from "$lib/files";
@@ -573,7 +575,7 @@
       writeTab({ ...tab, editorState: state });
       showEditorState(view, state);
     }
-    previewHtml = renderPreview(tab.text);
+    previewHtml = renderPreview(tab.text, tab.path);
     view.scrollDOM.scrollTop = tab.editorScroll;
     if (previewPane) {
       previewPane.scrollTop = tab.previewScroll;
@@ -617,7 +619,7 @@
       return;
     }
     replaceDocument(view, kept, onEditorChange);
-    previewHtml = renderPreview(kept);
+    previewHtml = renderPreview(kept, path);
     view.focus();
   }
 
@@ -838,6 +840,32 @@
       dropQueue.push(path);
     }
     await drainDroppedNotes();
+  }
+
+  /** Queue notes the system asked to open. A missing file stays in the queue so Open's error can show. */
+  async function enqueueOpenedNotes(paths: string[]) {
+    const notes = paths.filter((path) => isNotePath(path));
+    if (notes.length === 0) {
+      return;
+    }
+    for (const path of notes) {
+      dropQueue.push(path);
+    }
+    await drainDroppedNotes();
+  }
+
+  /** Take paths queued in Rust and open them like a drop, without skipping missing files. */
+  async function takeOpenedNotes() {
+    if (!inApp()) {
+      return;
+    }
+    let paths: string[];
+    try {
+      paths = await takeOpenedPaths();
+    } catch {
+      return;
+    }
+    await enqueueOpenedNotes(paths);
   }
 
   /** Open queued drops in order. A bad file shows an error and the rest continue. */
@@ -1240,9 +1268,33 @@
         }
         settingsReady = true;
         void drainDroppedNotes();
+        void takeOpenedNotes();
       });
     return () => {
       alive = false;
+    };
+  });
+
+  $effect(() => {
+    if (!inApp()) {
+      return;
+    }
+    let alive = true;
+    let stopOpen: (() => void) | undefined;
+
+    listen("opened-paths", () => {
+      void takeOpenedNotes();
+    }).then((stop) => {
+      if (!alive) {
+        stop();
+        return;
+      }
+      stopOpen = stop;
+    });
+
+    return () => {
+      alive = false;
+      stopOpen?.();
     };
   });
 
@@ -1346,7 +1398,7 @@
     if (!tab) {
       return;
     }
-    const html = renderPreview(tab.text);
+    const html = renderPreview(tab.text, tab.path);
     previewHtml = html;
     const sheet = printSheet;
     if (sheet) {
@@ -1632,7 +1684,7 @@
   $effect(() => {
     const source = activeTab?.text ?? "";
     const handle = setTimeout(() => {
-      previewHtml = renderPreview(source);
+      previewHtml = renderPreview(source, activeTab?.path ?? null);
     }, 150);
     return () => {
       clearTimeout(handle);
@@ -1729,7 +1781,7 @@
     view.dispatch({
       changes: { from: lineAt.from, to: lineAt.to, insert },
     });
-    previewHtml = renderPreview(view.state.doc.toString());
+    previewHtml = renderPreview(view.state.doc.toString(), activeTab?.path ?? null);
     return true;
   }
 

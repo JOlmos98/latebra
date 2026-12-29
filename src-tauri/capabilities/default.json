@@ -25,6 +25,7 @@
     "allow-print-note",
     "allow-load-settings",
     "allow-save-settings",
-    "allow-set-language"
+    "allow-set-language",
+    "allow-take-opened-paths"
   ]
 }

@@ -20,6 +20,7 @@ fn main() {
                 "load_settings",
                 "save_settings",
                 "set_language",
+                "take_opened_paths",
             ]),
         ),
     )

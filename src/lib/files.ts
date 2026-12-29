@@ -52,6 +52,11 @@ export function readDroppedNote(path: string): Promise<OpenedNote> {
   return invoke<OpenedNote>("read_dropped_note", { path });
 }
 
+/** Paths the system asked Latebra to open. The queue is cleared by this call. */
+export function takeOpenedPaths(): Promise<string[]> {
+  return invoke<string[]>("take_opened_paths");
+}
+
 /** True for `.md`, `.markdown`, and `.txt`, ignoring case. */
 export function isNotePath(path: string): boolean {
   const trimmed = path.trim();

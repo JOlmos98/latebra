@@ -2,9 +2,10 @@
 ## Posibles, si el uso diario las pide
 
 - [x] Buscar y reemplazar en la nota (`Ctrl+F`)
-- [ ] Imágenes locales y rutas relativas en la preview
+- [x] Imágenes locales y rutas relativas en la preview
+- [x] Abrir `.md` con doble clic
+- [ ] Abrir otra nota desde un enlace de la preview
 - [x] Arrastrar un `.md` a la ventana
-- [ ] Abrir `.md` con doble clic
 - [x] Archivos recientes
 - [x] Recordar zoom, modo, split y sync entre sesiones
 - [x] Autoguardado

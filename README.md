@@ -8,9 +8,10 @@ The GitHub release includes the Windows and Linux installers.
 
 - Create, open, and save `.md`, `.markdown`, and `.txt`.
 - Drop those files onto the window to open them.
+- After installing, open those files with a double click or Open with. The system still chooses the default app.
 - Several notes open in tabs.
 - Editor, preview, and split modes, with an adjustable editor width.
-- Live preview, with code highlighting, task checkboxes, LaTeX formulas, `==underline==` markup, and charts in a `chart` block.
+- Live preview, with code highlighting, task checkboxes, LaTeX formulas, `==underline==` markup, charts in a `chart` block, and https or local raster images beside the note.
 - Sync scroll: in split mode, the editor moves the preview.
 - Number headings in the preview.
 - Light, dark, Obsidian, and Latebra themes, plus custom themes.
@@ -61,9 +62,10 @@ La release de GitHub incluye los instaladores de Windows y de Linux.
 
 - Crear, abrir y guardar `.md`, `.markdown` y `.txt`.
 - Arrastrar esos ficheros a la ventana para abrirlos.
+- Tras instalar, abrir esos ficheros con doble clic o Abrir con. El predeterminado lo sigue eligiendo el sistema.
 - Varias notas abiertas en pestañas.
 - Modos editor, preview y split, con el ancho del editor ajustable.
-- Vista previa en vivo, con resaltado de código, casillas de tareas, fórmulas LaTeX, subrayado `==así==` y gráficos en un bloque `chart`.
+- Vista previa en vivo, con resaltado de código, casillas de tareas, fórmulas LaTeX, subrayado `==así==`, gráficos en un bloque `chart` e imágenes https o raster locales junto a la nota.
 - Sync scroll: en split, el editor mueve la preview.
 - Numerar títulos en la preview.
 - Temas claro, oscuro, Obsidian y Latebra, más temas propios.
