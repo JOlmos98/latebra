@@ -8,6 +8,7 @@ fn main() {
                 "note_already_open",
                 "ask_unsaved",
                 "read_note",
+                "read_dropped_note",
                 "existing_paths",
                 "create_example_note",
                 "open_katex_guide",
@@ -19,6 +20,7 @@ fn main() {
                 "load_settings",
                 "save_settings",
                 "set_language",
+                "take_opened_paths",
             ]),
         ),
     )

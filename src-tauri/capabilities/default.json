@@ -14,6 +14,7 @@
     "allow-note-already-open",
     "allow-ask-unsaved",
     "allow-read-note",
+    "allow-read-dropped-note",
     "allow-existing-paths",
     "allow-create-example-note",
     "allow-open-katex-guide",
@@ -24,6 +25,7 @@
     "allow-print-note",
     "allow-load-settings",
     "allow-save-settings",
-    "allow-set-language"
+    "allow-set-language",
+    "allow-take-opened-paths"
   ]
 }

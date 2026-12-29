@@ -17,12 +17,12 @@ pub struct OpenedNote {
 /// Cancel returns `None`. A bad file shows an error and fails, so the open note stays.
 /// The dialog runs off the window thread, or the window would wait on itself.
 #[tauri::command]
-pub async fn open_note(app: AppHandle) -> Result<Option<OpenedNote>, String> {
-    run_dialog(move || open_note_sync(app)).await?
+pub async fn open_note(app: AppHandle, last_folder: Option<String>) -> Result<Option<OpenedNote>, String> {
+    run_dialog(move || open_note_sync(app, last_folder.unwrap_or_default())).await?
 }
 
-fn open_note_sync(app: AppHandle) -> Result<Option<OpenedNote>, String> {
-    let picked = pick_open_path(&app);
+fn open_note_sync(app: AppHandle, last_folder: String) -> Result<Option<OpenedNote>, String> {
+    let picked = pick_open_path(&app, &last_folder);
     let Some(path) = picked else {
         return Ok(None);
     };
@@ -61,6 +61,24 @@ fn write_note_sync(app: AppHandle, path: String, text: String, quiet: bool) -> R
 pub fn read_note(path: String) -> Result<OpenedNote, String> {
     let path_buf = PathBuf::from(&path);
     let text = read_utf8(&path_buf)?;
+    Ok(OpenedNote { path, text })
+}
+
+/// Read a dropped note. A bad file shows an error, the same as Open.
+#[tauri::command]
+pub async fn read_dropped_note(app: AppHandle, path: String) -> Result<OpenedNote, String> {
+    run_dialog(move || read_dropped_note_sync(app, path)).await?
+}
+
+fn read_dropped_note_sync(app: AppHandle, path: String) -> Result<OpenedNote, String> {
+    let path_buf = PathBuf::from(&path);
+    let text = match read_utf8(&path_buf) {
+        Ok(text) => text,
+        Err(message) => {
+            show_error(&app, &message);
+            return Err(message);
+        }
+    };
     Ok(OpenedNote { path, text })
 }
 
@@ -149,12 +167,20 @@ fn next_untitled_path(dir: &Path) -> PathBuf {
 
 /// Ask where to save. Cancel returns `None`. The file is not written yet.
 #[tauri::command]
-pub async fn pick_save_note(app: AppHandle, suggested_name: String) -> Result<Option<String>, String> {
-    run_dialog(move || pick_save_note_sync(app, suggested_name)).await?
+pub async fn pick_save_note(
+    app: AppHandle,
+    suggested_name: String,
+    last_folder: Option<String>,
+) -> Result<Option<String>, String> {
+    run_dialog(move || pick_save_note_sync(app, suggested_name, last_folder.unwrap_or_default())).await?
 }
 
-fn pick_save_note_sync(app: AppHandle, suggested_name: String) -> Result<Option<String>, String> {
-    let Some(path) = pick_save_path(&app, &suggested_name) else {
+fn pick_save_note_sync(
+    app: AppHandle,
+    suggested_name: String,
+    last_folder: String,
+) -> Result<Option<String>, String> {
+    let Some(path) = pick_save_path(&app, &suggested_name, &last_folder) else {
         return Ok(None);
     };
     Ok(Some(path_text(&path)?))
@@ -198,8 +224,8 @@ fn ask_unsaved_sync(app: AppHandle, name: String) -> String {
     .to_string()
 }
 
-fn pick_open_path(app: &AppHandle) -> Option<PathBuf> {
-    let picked = file_dialog(app)
+fn pick_open_path(app: &AppHandle, last_folder: &str) -> Option<PathBuf> {
+    let picked = file_dialog(app, last_folder)
         .add_filter(i18n::markdown_filter(), &["md", "markdown", "txt"])
         .add_filter(i18n::all_files(), &["*"])
         .set_title(i18n::open_title())
@@ -207,8 +233,8 @@ fn pick_open_path(app: &AppHandle) -> Option<PathBuf> {
     picked.into_path().ok()
 }
 
-fn pick_save_path(app: &AppHandle, suggested_name: &str) -> Option<PathBuf> {
-    let picked = file_dialog(app)
+fn pick_save_path(app: &AppHandle, suggested_name: &str, last_folder: &str) -> Option<PathBuf> {
+    let picked = file_dialog(app, last_folder)
         .add_filter(i18n::markdown_filter(), &["md", "markdown", "txt"])
         .add_filter(i18n::all_files(), &["*"])
         .set_file_name(suggested_name)
@@ -217,13 +243,17 @@ fn pick_save_path(app: &AppHandle, suggested_name: &str) -> Option<PathBuf> {
     picked.into_path().ok()
 }
 
-/// File dialog tied to the Latebra window when that window exists.
-fn file_dialog(app: &AppHandle) -> FileDialogBuilder<tauri::Wry> {
-    let dialog = app.dialog().file();
-    let Some(window) = app.get_webview_window("main") else {
-        return dialog;
-    };
-    dialog.set_parent(&window)
+/// File dialog tied to the Latebra window. Starts in `last_folder` when that folder still exists.
+fn file_dialog(app: &AppHandle, last_folder: &str) -> FileDialogBuilder<tauri::Wry> {
+    let mut dialog = app.dialog().file();
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let folder = Path::new(last_folder);
+    if folder.is_dir() {
+        dialog = dialog.set_directory(folder);
+    }
+    dialog
 }
 
 fn write_or_warn(app: &AppHandle, path: &Path, text: &str) -> Result<(), String> {

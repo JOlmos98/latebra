@@ -31,6 +31,7 @@ const en = {
   autosave: "Autosave",
   lineWrap: "Line wrap",
   wordCount: "Word count",
+  spellcheck: "Spell check",
   latexSuggest: "Commands shown in LaTeX IntelliSense",
   latexSuggestCommon: "10 most common",
   latexSuggestRecent: "10 most recent",
@@ -90,6 +91,22 @@ const en = {
   openTabs: "Open documents",
   closeTab: "Close tab",
   newTab: "New tab",
+  dropToOpen: "Drop to open",
+  cmFind: "Find",
+  cmReplace: "Replace",
+  cmNext: "next",
+  cmPrevious: "previous",
+  cmAll: "all",
+  cmMatchCase: "match case",
+  cmRegexp: "regexp",
+  cmByWord: "by word",
+  cmReplaceOne: "replace",
+  cmReplaceAll: "replace all",
+  cmSearchClose: "close",
+  cmCurrentMatch: "current match",
+  cmOnLine: "on line",
+  cmReplacedMatches: "replaced $ matches",
+  cmReplacedMatchOnLine: "replaced match on line $",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -119,6 +136,7 @@ const es: Record<MessageKey, string> = {
   autosave: "Autoguardado",
   lineWrap: "Ajuste de línea",
   wordCount: "Contar palabras",
+  spellcheck: "Corrector ortográfico",
   latexSuggest: "Comandos mostrados en el IntelliSense de LaTeX",
   latexSuggestCommon: "10 más generales",
   latexSuggestRecent: "10 más recientes",
@@ -178,6 +196,22 @@ const es: Record<MessageKey, string> = {
   openTabs: "Documentos abiertos",
   closeTab: "Cerrar pestaña",
   newTab: "Nueva pestaña",
+  dropToOpen: "Suelta para abrir",
+  cmFind: "Buscar",
+  cmReplace: "Reemplazar",
+  cmNext: "siguiente",
+  cmPrevious: "anterior",
+  cmAll: "todo",
+  cmMatchCase: "mayúsculas",
+  cmRegexp: "regexp",
+  cmByWord: "palabra",
+  cmReplaceOne: "reemplazar",
+  cmReplaceAll: "reemplazar todo",
+  cmSearchClose: "cerrar",
+  cmCurrentMatch: "coincidencia actual",
+  cmOnLine: "en la línea",
+  cmReplacedMatches: "$ coincidencias reemplazadas",
+  cmReplacedMatchOnLine: "coincidencia reemplazada en la línea $",
 };
 
 const fr: Record<MessageKey, string> = {
@@ -205,6 +239,7 @@ const fr: Record<MessageKey, string> = {
   autosave: "Enregistrement auto",
   lineWrap: "Retour à la ligne",
   wordCount: "Compter les mots",
+  spellcheck: "Correcteur orthographique",
   latexSuggest: "Commandes affichées dans l'IntelliSense LaTeX",
   latexSuggestCommon: "10 plus courantes",
   latexSuggestRecent: "10 plus récentes",
@@ -264,6 +299,22 @@ const fr: Record<MessageKey, string> = {
   openTabs: "Documents ouverts",
   closeTab: "Fermer l'onglet",
   newTab: "Nouvel onglet",
+  dropToOpen: "Déposer pour ouvrir",
+  cmFind: "Rechercher",
+  cmReplace: "Remplacer",
+  cmNext: "suivant",
+  cmPrevious: "précédent",
+  cmAll: "tout",
+  cmMatchCase: "respecter la casse",
+  cmRegexp: "regexp",
+  cmByWord: "mot entier",
+  cmReplaceOne: "remplacer",
+  cmReplaceAll: "tout remplacer",
+  cmSearchClose: "fermer",
+  cmCurrentMatch: "occurrence actuelle",
+  cmOnLine: "à la ligne",
+  cmReplacedMatches: "$ occurrences remplacées",
+  cmReplacedMatchOnLine: "occurrence remplacée à la ligne $",
 };
 
 const tables: Record<Lang, Record<MessageKey, string>> = { en, es, fr };
@@ -321,6 +372,27 @@ export function t(lang: Lang, key: MessageKey): string {
   return tables[lang][key];
 }
 
+/** CodeMirror search panel strings, keyed by the English phrases the editor looks up. */
+export function editorSearchPhrases(lang: Lang): Record<string, string> {
+  return {
+    Find: t(lang, "cmFind"),
+    Replace: t(lang, "cmReplace"),
+    next: t(lang, "cmNext"),
+    previous: t(lang, "cmPrevious"),
+    all: t(lang, "cmAll"),
+    "match case": t(lang, "cmMatchCase"),
+    regexp: t(lang, "cmRegexp"),
+    "by word": t(lang, "cmByWord"),
+    replace: t(lang, "cmReplaceOne"),
+    "replace all": t(lang, "cmReplaceAll"),
+    close: t(lang, "cmSearchClose"),
+    "current match": t(lang, "cmCurrentMatch"),
+    "on line": t(lang, "cmOnLine"),
+    "replaced $ matches": t(lang, "cmReplacedMatches"),
+    "replaced match on line $": t(lang, "cmReplacedMatchOnLine"),
+  };
+}
+
 /** Store the language for the native dialogs. Outside the app this does nothing. */
 export function applyNativeLanguage(lang: Lang): void {
   if (!inApp()) {
@@ -348,6 +420,9 @@ function checkI18n(): void {
   }
   if (languageFromTag("de-DE") !== "en") {
     throw new Error("i18n failed: de-DE should be English");
+  }
+  if (editorSearchPhrases("es").Find !== "Buscar" || editorSearchPhrases("fr").Replace !== "Remplacer") {
+    throw new Error("i18n failed: search phrases");
   }
 }
 

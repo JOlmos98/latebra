@@ -32,7 +32,7 @@ impl Default for ThemesFile {
     }
 }
 
-/// Read the saved themes. A missing or broken file is an empty file, so the app uses the system theme.
+/// Read the saved themes. A missing or broken file is an empty file, so the app uses Dark.
 #[tauri::command]
 pub fn load_themes(app: AppHandle) -> ThemesFile {
     let Ok(path) = themes_path(&app) else {

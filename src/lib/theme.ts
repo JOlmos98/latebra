@@ -84,15 +84,6 @@ export function colorSchemeFor(hex: string): "light" | "dark" {
   return "light";
 }
 
-/** Light or Dark from the operating system. */
-export function systemThemeName(): string {
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  if (prefersDark) {
-    return darkName;
-  }
-  return lightName;
-}
-
 /** True for Light, Dark, Obsidian, and Latebra, which are not stored in the file. */
 export function isBuiltIn(name: string): boolean {
   return name === lightName || name === darkName || name === obsidianName || name === latebraName;
@@ -115,7 +106,7 @@ export function themeKind(active: string): "light" | "dark" | "obsidian" | "late
   return "custom";
 }
 
-/** The saved name, or the system theme when that name is gone. */
+/** The saved name, or Dark when that name is gone. */
 export function resolvedActive(file: ThemesFile): string {
   if (file.active === "Eye Care") {
     return latebraName;
@@ -127,7 +118,7 @@ export function resolvedActive(file: ThemesFile): string {
   if (found) {
     return file.active;
   }
-  return systemThemeName();
+  return darkName;
 }
 
 /** Custom, then Custom 2, skipping names already used. */
@@ -204,7 +195,7 @@ function firstFont(family: string): string {
   return first.replaceAll('"', "").trim();
 }
 
-/** Saved themes. Outside the app this is empty, and the system theme stays. */
+/** Saved themes. Outside the app this is empty, and Dark stays. */
 export function loadThemes(): Promise<ThemesFile> {
   if (!inApp()) {
     return Promise.resolve({ active: "", themes: [] });
@@ -233,6 +224,37 @@ function checkParseColor(): void {
   }
 }
 
+/** Fail at startup in dev if a missing name does not fall back to Dark. */
+function checkResolvedActive(): void {
+  if (resolvedActive({ active: "", themes: [] }) !== darkName) {
+    throw new Error("theme failed: an empty file should be Dark");
+  }
+  if (resolvedActive({ active: "Gone", themes: [] }) !== darkName) {
+    throw new Error("theme failed: a missing name should be Dark");
+  }
+  if (resolvedActive({ active: lightName, themes: [] }) !== lightName) {
+    throw new Error("theme failed: Light should stay Light");
+  }
+  if (resolvedActive({ active: darkName, themes: [] }) !== darkName) {
+    throw new Error("theme failed: Dark should stay Dark");
+  }
+  const custom: CustomTheme = {
+    name: "Custom",
+    bg: "#112233",
+    editor: "#FFFFFF",
+    preview: "#EEEEEE",
+    text: "#111111",
+    muted: "#666666",
+    accent: "#2F5D50",
+    border: "#CCCCCC",
+    font: "Georgia",
+  };
+  if (resolvedActive({ active: "Custom", themes: [custom] }) !== "Custom") {
+    throw new Error("theme failed: a saved custom theme should stay");
+  }
+}
+
 if (import.meta.env.DEV) {
   checkParseColor();
+  checkResolvedActive();
 }

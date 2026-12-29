@@ -1,3 +1,4 @@
+import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
 import DOMPurify from "dompurify";
 import katex from "katex";
 import "katex/dist/katex.min.css";
@@ -6,6 +7,7 @@ import MarkdownIt, { type Env, type StateBlock, type StateCore, type StateInline
 import taskLists from "markdown-it-task-lists";
 import { parseChart } from "$lib/charts";
 import { katexGuide, sampleNote } from "$lib/editor";
+import { folderOf } from "$lib/settings";
 
 /** Marks a formula slot. The real KaTeX HTML is written in after DOMPurify. */
 const slotOpen = "\uE000";
@@ -588,9 +590,180 @@ markdown.renderer.rules.html_inline = (tokens, index) => {
   return escapeHtml(content);
 };
 
+/** Raster types the preview will load from disk. SVG stays out. */
+const rasterExtensions = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
+
 let sanitizeHooksReady = false;
 
-/** Drop images that are not https, and inputs that are not a task-list checkbox. */
+/** True when the src is a remote https image. */
+function isHttpsSrc(src: string): boolean {
+  return src.trim().toLowerCase().startsWith("https://");
+}
+
+/** Decode `%20` and `%5C`. A broken escape stays as written. */
+function decodeImageSrc(src: string): string {
+  try {
+    return decodeURIComponent(src);
+  } catch {
+    return src;
+  }
+}
+
+/** Path without `?query` or `#hash`. */
+function imagePathOnly(src: string): string {
+  const noHash = src.split("#")[0] ?? src;
+  return noHash.split("?")[0] ?? noHash;
+}
+
+/** File name of an image src, decoded, without folders. */
+function imageFileName(src: string): string {
+  const path = imagePathOnly(decodeImageSrc(src.trim())).replaceAll("\\", "/");
+  const slash = path.lastIndexOf("/");
+  if (slash >= 0) {
+    return path.slice(slash + 1);
+  }
+  return path;
+}
+
+/** Lowercase extension of a file path, or empty. */
+function imageExtension(src: string): string {
+  const name = imageFileName(src);
+  const dot = name.lastIndexOf(".");
+  if (dot < 0 || dot === name.length - 1) {
+    return "";
+  }
+  return name.slice(dot + 1).toLowerCase();
+}
+
+/** If a local image has no alt, use the file name so a missing file can show the broken icon. */
+function fillEmptyLocalAlt(node: Element, src: string): void {
+  const alt = (node.getAttribute("alt") ?? "").trim();
+  if (alt !== "") {
+    return;
+  }
+  const name = imageFileName(src);
+  if (name !== "") {
+    node.setAttribute("alt", name);
+  }
+}
+
+/** `C:/...` or `C:\...`. A Windows drive is not a URL scheme. */
+function isWindowsAbsolute(path: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(path);
+}
+
+/** True for a disk path whose extension is a raster image. */
+function isLocalRasterSrc(src: string): boolean {
+  const trimmed = src.trim();
+  if (trimmed === "" || isHttpsSrc(trimmed)) {
+    return false;
+  }
+  const decoded = decodeImageSrc(trimmed);
+  if (!isWindowsAbsolute(decoded) && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decoded)) {
+    return false;
+  }
+  if (decoded.startsWith("//")) {
+    return false;
+  }
+  return rasterExtensions.has(imageExtension(trimmed));
+}
+
+/**
+Walk `.` and `..` in a slash-separated path.
+`root` is `/` on Unix, `C:` on Windows, or empty for a relative result.
+*/
+function collapsePath(root: string, parts: string[]): string {
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (part === "" || part === ".") {
+      continue;
+    }
+    if (part === "..") {
+      if (stack.length > 0) {
+        stack.pop();
+      }
+      continue;
+    }
+    stack.push(part);
+  }
+  if (root === "/") {
+    return `/${stack.join("/")}`;
+  }
+  if (root !== "") {
+    if (stack.length === 0) {
+      return `${root}/`;
+    }
+    return `${root}/${stack.join("/")}`;
+  }
+  return stack.join("/");
+}
+
+/** Split a path into a root and its parts, using `/`. */
+function splitDiskPath(path: string): { root: string; parts: string[] } {
+  const unix = path.replaceAll("\\", "/");
+  if (/^[a-zA-Z]:\//.test(unix) || /^[a-zA-Z]:$/.test(unix)) {
+    return { root: unix.slice(0, 2), parts: unix.slice(2).split("/") };
+  }
+  if (unix.startsWith("/")) {
+    return { root: "/", parts: unix.slice(1).split("/") };
+  }
+  return { root: "", parts: unix.split("/") };
+}
+
+/** Put backslashes back when the note path uses them. */
+function nativeDiskPath(path: string, notePath: string): string {
+  if (notePath.includes("\\")) {
+    return path.replaceAll("/", "\\");
+  }
+  return path;
+}
+
+/**
+Absolute disk path of a local image, from the note folder.
+Null when the src is not a local raster, or the note has no path.
+ponytail: joins and collapses `.` / `..` here. A Node `path` helper or a Rust command would replace this if the cases grow.
+*/
+function resolveLocalImagePath(src: string, notePath: string | null): string | null {
+  if (!notePath || !isLocalRasterSrc(src)) {
+    return null;
+  }
+  const decoded = imagePathOnly(decodeImageSrc(src.trim())).replaceAll("\\", "/");
+  if (decoded.startsWith("/") || isWindowsAbsolute(decoded)) {
+    const split = splitDiskPath(decoded);
+    return nativeDiskPath(collapsePath(split.root, split.parts), notePath);
+  }
+  const folder = folderOf(notePath);
+  if (folder === "") {
+    return null;
+  }
+  const joined = `${folder.replaceAll("\\", "/")}/${decoded}`;
+  const split = splitDiskPath(joined);
+  return nativeDiskPath(collapsePath(split.root, split.parts), notePath);
+}
+
+/** Point each local raster `src` at the asset protocol. https stays as written. */
+function rewriteLocalImages(html: string, notePath: string | null): string {
+  if (!notePath || typeof document === "undefined" || !isTauri()) {
+    return html;
+  }
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const images = box.querySelectorAll("img");
+  for (const img of images) {
+    const src = img.getAttribute("src") ?? "";
+    if (isHttpsSrc(src)) {
+      continue;
+    }
+    const absolute = resolveLocalImagePath(src, notePath);
+    if (!absolute) {
+      continue;
+    }
+    img.setAttribute("src", convertFileSrc(absolute));
+  }
+  return box.innerHTML;
+}
+
+/** Keep https images and local raster paths. Drop other inputs that are not a task checkbox. */
 function installSanitizeHooks(): void {
   if (sanitizeHooksReady) {
     return;
@@ -605,8 +778,10 @@ function installSanitizeHooks(): void {
     const tag = node.tagName.toLowerCase();
     if (tag === "img") {
       const src = node.getAttribute("src") ?? "";
-      if (!src.toLowerCase().startsWith("https://")) {
+      if (!isHttpsSrc(src) && !isLocalRasterSrc(src)) {
         node.remove();
+      } else if (isLocalRasterSrc(src)) {
+        fillEmptyLocalAlt(node, src);
       }
     }
 
@@ -616,6 +791,18 @@ function installSanitizeHooks(): void {
       if (type !== "checkbox" || !taskBox) {
         node.remove();
       }
+    }
+  });
+
+  DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
+    if (!(node instanceof Element)) {
+      return;
+    }
+    if (node.tagName.toLowerCase() !== "img" || data.attrName !== "src") {
+      return;
+    }
+    if (isLocalRasterSrc(data.attrValue)) {
+      data.forceKeepAttr = true;
     }
   });
 }
@@ -646,7 +833,7 @@ export function toggleTaskLine(source: string, line: number): string | null {
 }
 
 /** Turn Markdown into sanitized HTML for the preview pane. */
-export function renderPreview(source: string): string {
+export function renderPreview(source: string, notePath: string | null = null): string {
   installSanitizeHooks();
   const env: Env = { mathSlots: [], chartSlots: [] };
   const html = markdown.render(source, env);
@@ -654,9 +841,10 @@ export function renderPreview(source: string): string {
     ADD_TAGS: ["input"],
     ADD_ATTR: ["checked", "type", "class"],
   });
+  const rewritten = rewriteLocalImages(clean, notePath);
   const formulas = formulaSlots(env);
   const charts = chartSlots(env);
-  let filled = clean;
+  let filled = rewritten;
   if (formulas) {
     filled = fillFormulaSlots(filled, formulas);
   }
@@ -782,6 +970,66 @@ function assertPreview(source: string, includes: string[], excludes: string[], l
   }
 }
 
+/** Fail at startup in dev if a local image path resolves to the wrong file. */
+function checkLocalImages(): void {
+  assertResolved("foto.png", "C:\\Notes\\a.md", "C:\\Notes\\foto.png", "a file beside the note");
+  assertResolved("../img/a.png", "C:\\Notes\\sub\\a.md", "C:\\Notes\\img\\a.png", "a parent folder");
+  assertResolved("mi%20foto.png", "C:\\Notes\\a.md", "C:\\Notes\\mi foto.png", "an encoded space");
+  assertResolved("C:/Pics/a.PNG", "C:\\Notes\\a.md", "C:\\Pics\\a.PNG", "an absolute Windows path");
+  assertResolved("/home/u/foto.png", "/home/u/notes/a.md", "/home/u/foto.png", "an absolute Unix path");
+  assertResolved("../img/a.png", "/home/u/notes/a.md", "/home/u/img/a.png", "a Unix parent folder");
+
+  if (resolveLocalImagePath("foto.png", null) !== null) {
+    throw new Error("images failed: a note without a path should not resolve");
+  }
+  if (isLocalRasterSrc("dibujo.svg") || isLocalRasterSrc("http://ex.com/a.png")) {
+    throw new Error("images failed: svg and http should stay out");
+  }
+  if (!isLocalRasterSrc("foto.PNG") || !isHttpsSrc("https://ex.com/a.png")) {
+    throw new Error("images failed: raster and https should stay in");
+  }
+
+  const remote = renderPreview("![](https://ex.com/a.png)");
+  if (!remote.includes("https://ex.com/a.png")) {
+    throw new Error("images failed: https should stay in the preview");
+  }
+  const svg = renderPreview("![](dibujo.svg)");
+  if (svg.includes("<img")) {
+    throw new Error("images failed: svg should leave the preview");
+  }
+  const http = renderPreview("![](http://ex.com/a.png)");
+  if (http.includes("<img")) {
+    throw new Error("images failed: http should leave the preview");
+  }
+  const local = renderPreview("![](foto.png)");
+  if (!local.includes("foto.png")) {
+    throw new Error("images failed: a local raster should survive sanitize");
+  }
+  const windows = renderPreview("![](C:/Users/a/foto.png)");
+  if (!windows.includes("<img") || !windows.toLowerCase().includes("foto.png")) {
+    throw new Error("images failed: a Windows absolute path should survive sanitize");
+  }
+  const emptyAlt = renderPreview("![](no-such.png)");
+  if (!emptyAlt.includes('alt="no-such.png"')) {
+    throw new Error("images failed: an empty alt should become the file name");
+  }
+  const writtenAlt = renderPreview("![foto](foto.png)");
+  if (!writtenAlt.includes('alt="foto"')) {
+    throw new Error("images failed: a written alt should stay");
+  }
+  const spaced = renderPreview("![](mi%20foto.png)");
+  if (!spaced.includes('alt="mi foto.png"')) {
+    throw new Error("images failed: an encoded space should decode in the alt");
+  }
+}
+
+function assertResolved(src: string, notePath: string, expected: string, label: string): void {
+  const got = resolveLocalImagePath(src, notePath);
+  if (got !== expected) {
+    throw new Error(`images failed: ${label} (got ${got}, want ${expected})`);
+  }
+}
+
 /** Fail at startup in dev if a sample note or a KaTeX guide leaves a rejected formula. */
 function checkNotes(): void {
   const langs = ["en", "es", "fr"] as const;
@@ -803,4 +1051,5 @@ if (import.meta.env.DEV && typeof window !== "undefined") {
   checkNotes();
   checkTaskToggle();
   checkChartsAndMarks();
+  checkLocalImages();
 }

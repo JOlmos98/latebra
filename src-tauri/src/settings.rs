@@ -14,6 +14,8 @@ pub struct SettingsFile {
     pub line_wrap: bool,
     #[serde(default)]
     pub word_count: bool,
+    #[serde(default)]
+    pub spellcheck: bool,
     #[serde(default = "default_mode")]
     pub mode: String,
     #[serde(default = "default_editor_share")]
@@ -26,6 +28,8 @@ pub struct SettingsFile {
     pub font_percent: i32,
     #[serde(default)]
     pub recent_paths: Vec<String>,
+    #[serde(default)]
+    pub last_folder: String,
     #[serde(default = "default_latex_suggest")]
     pub latex_suggest: String,
     #[serde(default)]
@@ -63,12 +67,14 @@ impl Default for SettingsFile {
             autosave: false,
             line_wrap: true,
             word_count: false,
+            spellcheck: false,
             mode: default_mode(),
             editor_share: default_editor_share(),
             sync_scroll: true,
             number_headings: false,
             font_percent: default_font_percent(),
             recent_paths: Vec::new(),
+            last_folder: String::new(),
             latex_suggest: default_latex_suggest(),
             latex_recent_commands: Vec::new(),
         }
@@ -137,12 +143,14 @@ mod tests {
             autosave: true,
             line_wrap: false,
             word_count: true,
+            spellcheck: true,
             mode: "editor".to_string(),
             editor_share: 0.4,
             sync_scroll: false,
             number_headings: true,
             font_percent: 120,
             recent_paths: vec!["C:\\Notes\\a.md".to_string()],
+            last_folder: "C:\\Notes".to_string(),
             latex_suggest: "recent".to_string(),
             latex_recent_commands: vec!["\\frac".to_string(), "\\sqrt".to_string()],
         };
@@ -160,8 +168,10 @@ mod tests {
         assert_eq!(file.margin_x, 72);
         assert!(!file.autosave);
         assert!(file.line_wrap);
+        assert!(!file.spellcheck);
         assert_eq!(file.mode, "split");
         assert!(file.recent_paths.is_empty());
+        assert!(file.last_folder.is_empty());
         assert_eq!(file.latex_suggest, "common");
         assert!(file.latex_recent_commands.is_empty());
     }
