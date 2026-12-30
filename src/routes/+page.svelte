@@ -100,6 +100,17 @@
   import IconFileTypePdf from "~icons/tabler/file-type-pdf";
   import IconFileDescription from "~icons/tabler/file-description";
   import IconSettings from "~icons/tabler/settings";
+  import IconTable from "~icons/tabler/table";
+  import {
+    addTableColumn,
+    alignTableColumn,
+    createTable,
+    deleteTableRow,
+    insertTableRow,
+    tableFailed,
+    type TableFail,
+    type TableResult,
+  } from "$lib/tables";
   import { closeTab, createTab, findTabByPath, tabIsDirty, tabText, type Tab } from "$lib/tabs";
   import { measurePreviewBlocks, scrollTopForLine } from "$lib/scroll";
   import {
@@ -222,6 +233,15 @@
   /** Language panel. The language button opens and closes it. */
   let langOpen = $state(false);
 
+  /** Table menu. The table icon opens and closes it. */
+  let tableOpen = $state(false);
+
+  /** Short table warning, or empty when none is on screen. */
+  let tableNotice = $state("");
+
+  /** Drops a pending table warning so a second one stays for a full few seconds. */
+  let tableNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+
   /** Saved PDF options. Defaults until pdf.json is read. */
   let pdfSettings = $state<PdfFile>({ ...defaultPdf });
 
@@ -291,6 +311,7 @@
     lang = next;
     saveLanguage(next);
     langOpen = false;
+    tableOpen = false;
     applySearchPhrasesEverywhere(next);
     applySpellcheckEverywhere(settings.spellcheck, next);
   }
@@ -321,6 +342,9 @@
   /** Show the editor, the preview, or both. */
   function chooseMode(next: ViewMode) {
     mode = next;
+    if (next === "preview") {
+      tableOpen = false;
+    }
     settings = { ...settings, mode: next };
     persistSettings();
   }
@@ -960,6 +984,7 @@
     activeId = closed.activeId;
     if (tabs.length === 0) {
       previewHtml = "";
+      tableOpen = false;
       return;
     }
     const tab = tabs.find((item) => item.id === activeId) ?? tabs[0];
@@ -1077,6 +1102,68 @@
       return;
     }
     openFind(view);
+  }
+
+  /** Show a table warning for a few seconds. A new warning restarts the timer. */
+  function showTableNotice(fail: TableFail) {
+    if (fail === "cannotDeleteHeader") {
+      tableNotice = t(lang, "tableCannotDeleteHeader");
+    } else {
+      tableNotice = t(lang, "tableNotInTable");
+    }
+    if (tableNoticeTimer !== undefined) {
+      clearTimeout(tableNoticeTimer);
+    }
+    tableNoticeTimer = setTimeout(() => {
+      tableNotice = "";
+      tableNoticeTimer = undefined;
+    }, 3000);
+  }
+
+  /** Run one table action on the open note. Preview first switches to split. */
+  async function runTableAction(action: "create" | "insertRow" | "addColumn" | "deleteRow" | "align") {
+    tableOpen = false;
+    if (!hasNote || pdfOpen || settingsOpen) {
+      return;
+    }
+    if (mode === "preview") {
+      chooseMode("split");
+      await tick();
+    }
+    const view = editorView;
+    if (!view) {
+      return;
+    }
+
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    const text = view.state.doc.toString();
+    const offset = head - line.from;
+    let result: TableResult;
+    if (action === "create") {
+      result = createTable(text, line.number, offset);
+    } else if (action === "insertRow") {
+      result = insertTableRow(text, line.number, offset);
+    } else if (action === "addColumn") {
+      result = addTableColumn(text, line.number, offset);
+    } else if (action === "deleteRow") {
+      result = deleteTableRow(text, line.number, offset);
+    } else {
+      result = alignTableColumn(text, line.number, offset);
+    }
+
+    if (tableFailed(result)) {
+      showTableNotice(result.fail);
+      view.focus();
+      return;
+    }
+
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: result.text },
+      selection: { anchor: result.cursor },
+      scrollIntoView: true,
+    });
+    view.focus();
   }
 
   /** File shortcuts, Ctrl+W, find, replace, and zoom. Capture so the editor and the WebView do not eat them. */
@@ -1299,7 +1386,7 @@
   });
 
   $effect(() => {
-    if (!themeOpen && !fileOpen && !langOpen) {
+    if (!themeOpen && !fileOpen && !langOpen && !tableOpen) {
       return;
     }
     const close = (event: MouseEvent) => {
@@ -1325,6 +1412,12 @@
           langOpen = false;
         }
       }
+      if (tableOpen) {
+        const panel = document.querySelector(".table-panel");
+        if (!panel?.contains(target)) {
+          tableOpen = false;
+        }
+      }
     };
     window.addEventListener("click", close);
     return () => {
@@ -1334,7 +1427,7 @@
 
   /** Escape closes File, Theme, Language, and the PDF dialog. */
   $effect(() => {
-    if (!themeOpen && !fileOpen && !langOpen && !pdfOpen && !settingsOpen) {
+    if (!themeOpen && !fileOpen && !langOpen && !tableOpen && !pdfOpen && !settingsOpen) {
       return;
     }
     const close = (event: KeyboardEvent) => {
@@ -1344,6 +1437,7 @@
       fileOpen = false;
       themeOpen = false;
       langOpen = false;
+      tableOpen = false;
       if (pdfOpen) {
         cancelPdf();
       }
@@ -1418,6 +1512,7 @@
     fileOpen = false;
     themeOpen = false;
     langOpen = false;
+    tableOpen = false;
     settingsOpen = false;
     pdfDraft = { ...pdfSettings };
     pdfDocName = documentTitle(activeTab?.path ?? null, t(lang, "untitled"));
@@ -1518,6 +1613,7 @@
     fileOpen = false;
     themeOpen = false;
     langOpen = false;
+    tableOpen = false;
     pdfOpen = false;
     marginXDraft = String(settings.marginX);
     settingsOpen = true;
@@ -1880,6 +1976,7 @@
           event.stopPropagation();
           themeOpen = false;
           langOpen = false;
+          tableOpen = false;
           fileOpen = !fileOpen;
           if (fileOpen) {
             void pruneRecents();
@@ -1927,6 +2024,7 @@
           event.stopPropagation();
           fileOpen = false;
           themeOpen = false;
+          tableOpen = false;
           langOpen = !langOpen;
         }}
       >
@@ -1939,6 +2037,7 @@
           event.stopPropagation();
           fileOpen = false;
           langOpen = false;
+          tableOpen = false;
           themeOpen = !themeOpen;
         }}
       >
@@ -2176,6 +2275,45 @@
         style:flex-basis={mode === "split" ? `${editorShare * 100}%` : undefined}
         aria-label={t(lang, "editor")}
       >
+        {#if mode !== "preview"}
+          <div class="editor-tools">
+            <button
+              type="button"
+              aria-label={t(lang, "table")}
+              title={t(lang, "table")}
+              aria-expanded={tableOpen}
+              aria-haspopup="true"
+              onclick={(event) => {
+                event.stopPropagation();
+                fileOpen = false;
+                themeOpen = false;
+                langOpen = false;
+                tableOpen = !tableOpen;
+              }}
+            >
+              <IconTable />
+            </button>
+            {#if tableOpen}
+              <div class="table-panel" aria-label={t(lang, "table")}>
+                <button type="button" onclick={() => void runTableAction("create")}>
+                  {t(lang, "createTable")}
+                </button>
+                <button type="button" onclick={() => void runTableAction("insertRow")}>
+                  {t(lang, "insertTableRow")}
+                </button>
+                <button type="button" onclick={() => void runTableAction("addColumn")}>
+                  {t(lang, "addTableColumn")}
+                </button>
+                <button type="button" onclick={() => void runTableAction("deleteRow")}>
+                  {t(lang, "deleteTableRow")}
+                </button>
+                <button type="button" onclick={() => void runTableAction("align")}>
+                  {t(lang, "alignTableColumn")}
+                </button>
+              </div>
+            {/if}
+          </div>
+        {/if}
         <div class="editor-host" bind:this={editorHost}></div>
       </section>
       {#if mode === "split"}
@@ -2548,6 +2686,9 @@
   {/if}
   {#if dropOver}
     <div class="drop-overlay" aria-live="polite">{t(lang, "dropToOpen")}</div>
+  {/if}
+  {#if tableNotice}
+    <div class="table-notice" role="status">{tableNotice}</div>
   {/if}
 </div>
 
