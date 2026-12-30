@@ -182,7 +182,8 @@ body {
 
 .file-panel,
 .theme-panel,
-.lang-panel {
+.lang-panel,
+.table-panel {
   position: absolute;
   z-index: 3;
   top: 100%;
@@ -201,6 +202,15 @@ body {
 .file-panel {
   left: 12px;
   min-width: 140px;
+}
+
+.table-panel {
+  left: 0;
+  min-width: 180px;
+}
+
+.table-panel button {
+  text-align: left;
 }
 
 .file-panel button {
@@ -463,6 +473,19 @@ body {
   flex: none;
 }
 
+.table-notice {
+  position: fixed;
+  right: 12px;
+  bottom: 44px;
+  z-index: 4;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 8px 12px;
+  background: var(--bar);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 .tab-bar {
   display: flex;
   align-items: stretch;
@@ -548,6 +571,40 @@ body {
   line-height: 1;
 }
 
+.editor-tools {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.editor-tools > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 5px;
+  background: transparent;
+  border-color: transparent;
+  opacity: 0.35;
+}
+
+.editor-tools > button:hover,
+.editor-tools > button:active,
+.editor-tools > button[aria-expanded="true"] {
+  background: transparent;
+  border-color: transparent;
+  opacity: 1;
+}
+
+.editor-tools > button svg {
+  width: 0.95em;
+  height: 0.95em;
+  color: var(--icon);
+}
+
 .workspace {
   display: flex;
   flex: 1;
@@ -567,6 +624,7 @@ body {
 }
 
 .pane.editor-pane {
+  position: relative;
   display: flex;
   flex-direction: column;
   padding: 0;
